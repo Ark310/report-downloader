@@ -16,6 +16,7 @@ modal-template progress-bar elements in the DOM permanently.
 """
 from __future__ import annotations
 
+import time
 from datetime import date
 from pathlib import Path
 
@@ -36,15 +37,66 @@ _PROGRESS_SELECTORS = ".progress, .progress-bar, [role='progressbar']"
 
 
 def _any_progress_visible(page: Page) -> bool:
-    """True if at least one progress indicator is currently visible."""
-    bars = page.locator(_PROGRESS_SELECTORS)
-    n = bars.count()
+    """True if at least one progress indicator is currently visible.
+
+    Returns False on any exception (page navigating, frame detached, etc.).
+    Callers should treat "False" as "couldn't determine — try again".
+    """
+    try:
+        bars = page.locator(_PROGRESS_SELECTORS)
+        n = bars.count()
+    except Exception:
+        return False
     for i in range(n):
         try:
             if bars.nth(i).is_visible(timeout=200):
                 return True
         except Exception:
             continue
+    return False
+
+
+def _execute_button_busy(page: Page) -> bool:
+    """True iff #execute_button currently shows 'Cancel' (execution in progress)."""
+    try:
+        info = page.evaluate(
+            """() => {
+                const b = document.getElementById('execute_button');
+                if (!b) return null;
+                return {
+                    text: (b.textContent || '').trim(),
+                    cls: (b.className || '').toString(),
+                };
+            }"""
+        )
+        if not info:
+            return False
+        text = (info.get("text") or "").strip().lower()
+        cls = (info.get("cls") or "").lower()
+        return text == "cancel" or "btn-warning" in cls
+    except Exception:
+        return False
+
+
+def _wait_for_execution_started(page: Page, *, timeout_ms: int = 15_000, step_ms: int = 250) -> bool:
+    """Wait until execution has visibly STARTED (Cancel button OR progress bar).
+
+    Returns True if we observed the busy state, False on timeout. Failing to
+    observe is not fatal — sometimes the report completes faster than our
+    polling interval — but seeing it lets us avoid a false-positive 'ready'
+    before the page has even started navigating.
+    """
+    elapsed = 0
+    while elapsed < timeout_ms:
+        try:
+            if page.is_closed():
+                return False
+        except Exception:
+            pass
+        if _execute_button_busy(page) or _any_progress_visible(page):
+            return True
+        time.sleep(step_ms / 1000.0)
+        elapsed += step_ms
     return False
 
 
@@ -83,16 +135,21 @@ def _execute_button_ready(page: Page) -> bool:
 
 
 def wait_for_ready(page: Page, *, timeout_ms: int = 300_000, step_ms: int = 500) -> None:
-    """Wait until no progress indicator is visible AND #execute_button is interactable.
+    """Wait until no progress indicator is visible AND #execute_button is 'Execute'.
 
-    Tolerates transient errors during page transitions (Playwright raises
-    'Execution context was destroyed' or similar while the page navigates).
-    Bails fast only if the page is conclusively closed.
+    Uses OS-level time.sleep rather than page.wait_for_timeout so the polling
+    loop survives heavy page navigation without our sleep call itself raising.
+
+    Tolerates a continuous burst of transient errors lasting up to 20 seconds
+    (e.g. the long server round-trip when generating a fresh report) before
+    treating the page as unreachable.
     """
-    elapsed = 0
-    consecutive_errors = 0
+    deadline = time.monotonic() + (timeout_ms / 1000.0)
+    error_burst_start: float | None = None
     last_error: Exception | None = None
-    while elapsed < timeout_ms:
+    error_burst_limit_s = 20.0
+
+    while time.monotonic() < deadline:
         # If the page itself was closed, no amount of polling will help.
         try:
             if page.is_closed():
@@ -102,28 +159,32 @@ def wait_for_ready(page: Page, *, timeout_ms: int = 300_000, step_ms: int = 500)
         except ResultsTimedOut:
             raise
         except Exception:
-            pass  # is_closed() itself raising is fine — proceed to retry
-
-        if not _any_progress_visible(page) and _execute_button_ready(page):
-            return
+            pass  # is_closed() itself raising is fine
 
         try:
-            page.wait_for_timeout(step_ms)
-            consecutive_errors = 0
+            no_progress = not _any_progress_visible(page)
+            ready = _execute_button_ready(page)
+            if no_progress and ready:
+                return
+            # Got a clean read — reset the error burst window
+            error_burst_start = None
         except Exception as e:
             last_error = e
-            consecutive_errors += 1
-            # Five consecutive failures (~2.5s) implies the page is unreachable.
-            if consecutive_errors >= 5:
+            now = time.monotonic()
+            if error_burst_start is None:
+                error_burst_start = now
+            elif (now - error_burst_start) >= error_burst_limit_s:
                 raise ResultsTimedOut(
-                    f"Report page became unreachable after {elapsed/1000:.1f}s. "
+                    f"Report page unreachable for {error_burst_limit_s:.0f}+ seconds. "
                     f"Last error: {type(e).__name__}: {e}"
                 ) from None
-        elapsed += step_ms
+
+        # OS-level sleep — independent of page state.
+        time.sleep(step_ms / 1000.0)
 
     msg = (
         f"Report did not reach 'ready' state within {timeout_ms // 1000}s "
-        f"(execute_button not 'Execute' or a progress bar remained visible)."
+        f"(execute_button never returned to 'Execute' state)."
     )
     if last_error is not None:
         msg += f" Last transient error: {type(last_error).__name__}: {last_error}"
@@ -223,6 +284,20 @@ def run_report_and_download(
     wait_for_ready(page, timeout_ms=execute_timeout_ms)
 
     page.locator("#execute_button").click()
+
+    # CRITICAL: the page typically navigates after the Execute click, but the
+    # button can briefly remain visible in its 'Execute' state before the
+    # form submission kicks off. If we go straight into wait_for_ready, we
+    # can see that stale 'Execute' state and falsely conclude the report
+    # finished before it even started — then race the navigation when we
+    # try to open the Results dropdown.
+    #
+    # Block here until we either observe the busy state (button changed to
+    # 'Cancel' or a progress bar appeared) or 15s elapse. If we never see
+    # the busy state, the execute may have been a no-op (e.g. report
+    # cached server-side), and proceeding is the right thing to do.
+    _wait_for_execution_started(page, timeout_ms=15_000)
+
     try:
         wait_for_ready(page, timeout_ms=execute_timeout_ms)
     except ResultsTimedOut:
