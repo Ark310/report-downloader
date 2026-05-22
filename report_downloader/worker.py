@@ -69,62 +69,84 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
         log("Launching browser...")
         try:
             with auto.launch(headless=spec.headless, downloads_dir=downloads_dir) as (browser, context, page):
-                _check_stop(stop_flag)
-                log(f"Navigating to {spec.url}")
-                auto.goto(page, spec.url)
-                _check_stop(stop_flag)
-
-                if auto.is_login(page):
-                    log("Login screen detected. Logging in.")
-                    auto.login(page, username=spec.username, password=spec.password)
-                else:
-                    log("Already authenticated; skipping login.")
-                _check_stop(stop_flag)
-
-                log("Opening 'Client Time Dashboard V5'.")
-                report_page = auto.open_report(context, page)
-
-                log("Waiting for the initial auto-execution to finish before setting filters...")
-                auto.wait_for_ready(report_page)
-                log("Report is ready.")
-
-                total = len(spec.clients)
-                for i, client in enumerate(spec.clients, 1):
-                    _check_stop(stop_flag)
-                    events.put(ProgressEvent(current=i, total=total, label=client))
-                    log(f"[{i}/{total}] {client} — preparing.")
-                    try:
-                        auto.set_client(report_page, client)
-                        auto.set_dates(report_page, spec.start_date, spec.end_date)
-
-                        log(f"[{i}/{total}] {client} — Execute pressed.")
-                        saved = auto.run_and_download(
-                            report_page,
-                            client=client,
-                            start_date=spec.start_date,
-                            output_dir=spec.output_dir,
-                        )
-                        log(f"[{i}/{total}] {client} — saved: {saved.name}")
-                        successes.append(client)
-                    except StopRequested:
-                        raise
-                    except Exception as e:  # noqa: BLE001
-                        log(f"[{i}/{total}] {client} — FAILED: {e}", LogLevel.ERROR)
-                        failures.append((client, _redact(str(e), spec.password)))
-                        continue
-
-                # Cleanly end the session before closing the browser.
+                logged_in = False
                 try:
-                    if auto.disconnect(page):
-                        log("Disconnected from session.")
+                    _check_stop(stop_flag)
+                    log(f"Navigating to {spec.url}")
+                    auto.goto(page, spec.url)
+                    _check_stop(stop_flag)
+
+                    if auto.is_login(page):
+                        log("Login screen detected. Logging in.")
+                        auto.login(page, username=spec.username, password=spec.password)
                     else:
-                        log("No Disconnect button found; closing browser anyway.")
+                        log("Already authenticated; skipping login.")
+                    # We're now in a session — make sure it gets ended cleanly
+                    # via the finally block below, regardless of how we exit.
+                    logged_in = True
+                    _check_stop(stop_flag)
+
+                    log("Opening 'Client Time Dashboard V5'.")
+                    report_page = auto.open_report(context, page)
+
+                    log("Waiting for the initial auto-execution to finish before setting filters...")
+                    auto.wait_for_ready(report_page)
+                    log("Report is ready.")
+
+                    total = len(spec.clients)
+                    for i, client in enumerate(spec.clients, 1):
+                        _check_stop(stop_flag)
+                        events.put(ProgressEvent(current=i, total=total, label=client))
+                        log(f"[{i}/{total}] {client} — preparing.")
+                        try:
+                            auto.set_client(report_page, client)
+                            auto.set_dates(report_page, spec.start_date, spec.end_date)
+
+                            log(f"[{i}/{total}] {client} — Execute pressed.")
+                            saved = auto.run_and_download(
+                                report_page,
+                                client=client,
+                                start_date=spec.start_date,
+                                output_dir=spec.output_dir,
+                            )
+                            log(f"[{i}/{total}] {client} — saved: {saved.name}")
+                            successes.append(client)
+                        except StopRequested:
+                            raise
+                        except Exception as e:  # noqa: BLE001
+                            log(f"[{i}/{total}] {client} — FAILED: {e}", LogLevel.ERROR)
+                            failures.append((client, _redact(str(e), spec.password)))
+                            continue
+                except StopRequested:
+                    log("Stopped by user. Aborting remaining clients.", LogLevel.ERROR)
                 except Exception as e:  # noqa: BLE001
-                    log(f"Disconnect step raised (non-fatal): {e}", LogLevel.ERROR)
-        except StopRequested:
-            log("Stopped by user. Aborting remaining clients.", LogLevel.ERROR)
+                    log(f"Unexpected error: {e}", LogLevel.ERROR)
+                finally:
+                    # Always try to end the server-side session cleanly when
+                    # we got past login, regardless of success/failure/stop.
+                    # Stale sessions are the symptom the user explicitly
+                    # called out, so this cleanup is non-optional.
+                    if logged_in:
+                        try:
+                            log("Disconnecting from session...")
+                            if auto.disconnect(page):
+                                log("Disconnected cleanly.")
+                            else:
+                                log(
+                                    "WARNING: Disconnect button not found. "
+                                    "If the browser window is still open, please click "
+                                    "'Disconnect' manually before closing.",
+                                    LogLevel.ERROR,
+                                )
+                        except Exception as e:  # noqa: BLE001
+                            log(
+                                f"WARNING: Disconnect attempt raised: {e}. "
+                                "If the browser window is still open, please click "
+                                "'Disconnect' manually before closing.",
+                                LogLevel.ERROR,
+                            )
         except Exception as e:  # noqa: BLE001
-            log(f"Unexpected error: {e}", LogLevel.ERROR)
+            log(f"Outer error: {e}", LogLevel.ERROR)
 
     events.put(SummaryEvent(successes=successes, failures=failures))
     msg = f"Done. {len(successes)} succeeded, {len(failures)} failed"

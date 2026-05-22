@@ -225,11 +225,47 @@ def test_disconnect_still_runs_when_some_clients_fail(tmp_path):
     assert "disconnect" in auto.calls
 
 
-def test_disconnect_does_not_run_when_stop_pressed(tmp_path):
-    """When the user clicks Stop, we abort immediately and skip disconnect."""
+def test_no_disconnect_if_stop_pressed_before_login(tmp_path):
+    """If Stop fires before we get into a logged-in state, there's nothing to disconnect."""
     auto = FakeAutomation(is_login_screen=False)
     q: queue.Queue = queue.Queue()
     stop = threading.Event()
-    stop.set()  # pre-set, so we abort on the first stop check
+    stop.set()  # pre-set, so we abort on the first stop check (which is before login)
     run_job(_spec(["Acme"], tmp_path), auto, q, stop)
     assert "disconnect" not in auto.calls
+
+
+def test_disconnect_runs_on_stop_after_login(tmp_path):
+    """If Stop is pressed after we've logged in, still disconnect cleanly on the way out."""
+    auto = FakeAutomation(is_login_screen=True)
+    q: queue.Queue = queue.Queue()
+    stop = threading.Event()
+
+    real_set_client = auto.set_client
+
+    def stop_during_first_client(page, client):
+        real_set_client(page, client)
+        stop.set()
+
+    auto.set_client = stop_during_first_client  # type: ignore[method-assign]
+
+    run_job(_spec(["Acme", "Beta"], tmp_path), auto, q, stop)
+    assert "login:alice" in auto.calls
+    assert "disconnect" in auto.calls
+    # Beta was not attempted because stop was set after Acme's set_client
+    assert "client:Beta" not in auto.calls
+
+
+def test_disconnect_runs_on_unexpected_error_after_login(tmp_path):
+    """If a fatal error occurs after login, disconnect must still fire."""
+    auto = FakeAutomation(is_login_screen=True)
+    q: queue.Queue = queue.Queue()
+
+    # Make open_report raise — this happens AFTER login but BEFORE the loop.
+    def boom(*a, **kw):
+        raise RuntimeError("simulated boom in open_report")
+
+    auto.open_report = boom  # type: ignore[method-assign]
+    run_job(_spec(["Acme"], tmp_path), auto, q, threading.Event())
+    assert "login:alice" in auto.calls
+    assert "disconnect" in auto.calls
