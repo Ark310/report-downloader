@@ -123,12 +123,14 @@ class ReportDownloaderApp:
         log_frame = ttk.LabelFrame(frm, text="Progress log")
         log_frame.grid(row=row, column=0, columnspan=3, sticky="nsew", **pad)
         frm.rowconfigure(row, weight=1)
-        self.log_text = tk.Text(log_frame, height=14, wrap="word", state="disabled")
+        # Keep state="normal" so Ctrl+C and selection work natively; block edits via key binding.
+        self.log_text = tk.Text(log_frame, height=14, wrap="word", undo=False)
         self.log_text.pack(side="left", fill="both", expand=True)
         scroll = ttk.Scrollbar(log_frame, command=self.log_text.yview)
         scroll.pack(side="right", fill="y")
         self.log_text.configure(yscrollcommand=scroll.set)
         self.log_text.tag_config("error", foreground="#a00")
+        self._make_log_readonly()
         row += 1
 
         button_frame = ttk.Frame(frm)
@@ -137,6 +139,10 @@ class ReportDownloaderApp:
         self.start_btn.pack(side="left", padx=10)
         self.stop_btn = ttk.Button(button_frame, text="Stop", command=self._on_stop, state="disabled")
         self.stop_btn.pack(side="left", padx=10)
+        self.copy_btn = ttk.Button(button_frame, text="Copy log", command=self._copy_log)
+        self.copy_btn.pack(side="left", padx=10)
+        self.save_log_btn = ttk.Button(button_frame, text="Save log…", command=self._save_log)
+        self.save_log_btn.pack(side="left", padx=10)
 
         self.error_label = ttk.Label(frm, text="", foreground="#a00")
         row += 1
@@ -234,21 +240,58 @@ class ReportDownloaderApp:
         self.progress_label.config(text="Idle")
 
     # ---------- Log ----------
+    def _make_log_readonly(self) -> None:
+        """Block edits in the log widget while keeping selection + Ctrl+C working."""
+        allowed = {"<Control-c>", "<Control-C>", "<Control-a>", "<Control-A>", "<Control-Insert>"}
+
+        def block_edit(event):
+            # Allow navigation, selection, and copy shortcuts; block typing/paste/cut.
+            seq = event.keysym
+            if event.state & 0x4:  # Control held
+                if event.keysym in ("c", "C", "a", "A", "Insert"):
+                    return None  # allow
+                return "break"  # block ctrl+v, ctrl+x, ctrl+z, etc.
+            if seq in ("Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next", "Shift_L", "Shift_R", "Control_L", "Control_R"):
+                return None
+            return "break"
+
+        self.log_text.bind("<Key>", block_edit)
+        # Also block paste-on-middle-click and drag-drop
+        self.log_text.bind("<<Paste>>", lambda e: "break")
+        self.log_text.bind("<<Cut>>", lambda e: "break")
+
     def _clear_log(self) -> None:
-        self.log_text.config(state="normal")
         self.log_text.delete("1.0", "end")
-        self.log_text.config(state="disabled")
 
     def _append_log(self, msg: str, *, error: bool = False) -> None:
         stamp = datetime.now().strftime("%H:%M:%S")
         line = f"[{stamp}] {msg}\n"
-        self.log_text.config(state="normal")
         if error:
             self.log_text.insert("end", line, "error")
         else:
             self.log_text.insert("end", line)
         self.log_text.see("end")
-        self.log_text.config(state="disabled")
+
+    def _copy_log(self) -> None:
+        text = self.log_text.get("1.0", "end-1c")
+        self.root.clipboard_clear()
+        self.root.clipboard_append(text)
+        # Keep clipboard contents available after the app closes
+        self.root.update()
+
+    def _save_log(self) -> None:
+        from tkinter import filedialog
+        from datetime import datetime as _dt
+        default_name = f"report_downloader_{_dt.now():%Y%m%d_%H%M%S}.log"
+        path = filedialog.asksaveasfilename(
+            defaultextension=".log",
+            initialfile=default_name,
+            filetypes=[("Log files", "*.log"), ("Text files", "*.txt"), ("All files", "*.*")],
+        )
+        if not path:
+            return
+        text = self.log_text.get("1.0", "end-1c")
+        Path(path).write_text(text, encoding="utf-8")
 
 
 def launch_gui() -> None:
