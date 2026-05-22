@@ -29,6 +29,10 @@ _SUBMIT_SELECTORS = (
     "button:has-text('Sign in')",
 )
 _DISCONNECT_SELECTORS = (
+    '#disconnect-nav-item a',  # site-specific exact match
+    '#disconnect-nav-item',
+    '#logout',
+    '#disconnect',
     'a:text-is("Disconnect")',
     'button:text-is("Disconnect")',
     'a:has-text("Disconnect")',
@@ -39,8 +43,6 @@ _DISCONNECT_SELECTORS = (
     'a:has-text("Logout")',
     'a:has-text("Log out")',
     'a:has-text("Sign out")',
-    '#logout',
-    '#disconnect',
 )
 
 

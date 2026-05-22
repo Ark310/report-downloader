@@ -49,20 +49,35 @@ def _any_progress_visible(page: Page) -> bool:
 
 
 def _execute_button_ready(page: Page) -> bool:
-    """True if #execute_button is present, visible, and enabled."""
+    """True iff #execute_button currently shows 'Execute' (not 'Cancel').
+
+    The same DOM element is reused for both states:
+      - Running: text='Cancel', class includes 'btn-warning'
+      - Ready:   text='Execute', class includes 'btn-success'
+    Checking text/class is the only reliable way to know the report has
+    finished, because the element is visible and enabled in both states.
+    """
     try:
-        return bool(page.evaluate(
+        info = page.evaluate(
             """() => {
                 const b = document.getElementById('execute_button');
-                if (!b) return false;
-                if (b.disabled) return false;
+                if (!b) return null;
+                if (b.disabled) return null;
                 const r = b.getBoundingClientRect();
-                if (r.width === 0 || r.height === 0) return false;
+                if (r.width === 0 || r.height === 0) return null;
                 const s = window.getComputedStyle(b);
-                if (s.display === 'none' || s.visibility === 'hidden') return false;
-                return true;
+                if (s.display === 'none' || s.visibility === 'hidden') return null;
+                return {
+                    text: (b.textContent || '').trim(),
+                    cls: (b.className || '').toString(),
+                };
             }"""
-        ))
+        )
+        if not info:
+            return False
+        text = (info.get("text") or "").strip().lower()
+        cls = (info.get("cls") or "").lower()
+        return text == "execute" or "btn-success" in cls
     except Exception:
         return False
 

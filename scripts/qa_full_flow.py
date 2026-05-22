@@ -105,7 +105,17 @@ def find_disconnect_candidates(page) -> list[dict]:
     }""")
 
 
+def _flush_log() -> None:
+    """Always write the log file on exit, even from early-return paths."""
+    try:
+        (OUT / "qa_full_flow.log").write_text("\n".join(log_lines), encoding="utf-8")
+    except Exception:
+        pass
+
+
 def main() -> int:
+    import atexit
+    atexit.register(_flush_log)
     downloads_dir = OUT / "downloads"
     downloads_dir.mkdir(parents=True, exist_ok=True)
 
@@ -256,7 +266,7 @@ def main() -> int:
         except EOFError:
             pass
 
-    (OUT / "qa_full_flow.log").write_text("\n".join(log_lines), encoding="utf-8")
+    _flush_log()
     return 0
 
 
