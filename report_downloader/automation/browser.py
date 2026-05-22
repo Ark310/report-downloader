@@ -182,13 +182,19 @@ def login(page: Page, *, username: str, password: str, timeout_ms: int = 30_000)
     else:
         password_field.press("Enter")
 
-    # Wait for the password input to disappear from the DOM (successful login redirect)
-    try:
-        page.wait_for_function(
-            "() => !document.querySelector(\"input[type='password']\")",
-            timeout=timeout_ms,
-        )
-    except Exception:
-        raise LoginFailed(
-            "Login form still visible after submit — check credentials or the site state"
-        ) from None
+    # Successful login = no visible password input remains on the page.
+    # (DOM may still contain hidden modal-template password inputs; we only
+    # care about the visible login form going away.)
+    elapsed = 0
+    step_ms = 500
+    while elapsed < timeout_ms:
+        if _first_visible(page, _PASSWORD_SELECTOR) is None:
+            return  # login succeeded
+        try:
+            page.wait_for_timeout(step_ms)
+        except Exception:
+            break
+        elapsed += step_ms
+    raise LoginFailed(
+        "Login form still visible after submit — check credentials or the site state"
+    )
