@@ -14,7 +14,12 @@ class PlaywrightAutomation:
         return browser.launch(headless=headless, downloads_dir=downloads_dir)
 
     def goto(self, page, url: str) -> None:
-        page.goto(url, wait_until="domcontentloaded")
+        page.goto(url, wait_until="load")
+        # Give JS-rendered content (login modal or report list) time to attach.
+        try:
+            page.wait_for_load_state("networkidle", timeout=10_000)
+        except Exception:
+            pass  # networkidle can be flaky; tolerate it
 
     def is_login(self, page) -> bool:
         return browser.is_login_screen(page)
@@ -29,7 +34,11 @@ class PlaywrightAutomation:
         return page.url
 
     def reset_to(self, page, url: str) -> None:
-        page.goto(url, wait_until="domcontentloaded")
+        page.goto(url, wait_until="load")
+        try:
+            page.wait_for_load_state("networkidle", timeout=10_000)
+        except Exception:
+            pass
 
     def set_client(self, page, client: str) -> None:
         filters.set_client(page, client)

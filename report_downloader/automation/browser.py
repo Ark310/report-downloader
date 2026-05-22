@@ -66,12 +66,18 @@ def _first_visible_any(page: Page, selectors: tuple[str, ...]) -> Optional[Locat
     return None
 
 
-def is_login_screen(page: Page) -> bool:
-    """Login is visible when a visible username field AND a visible password field both exist."""
-    return (
-        _first_visible_any(page, _USERNAME_SELECTORS) is not None
-        and _first_visible(page, _PASSWORD_SELECTOR) is not None
-    )
+def is_login_screen(page: Page, *, wait_ms: int = 10_000) -> bool:
+    """Return True if a login form appears within `wait_ms`.
+
+    Polls for a visible password input first (the most reliable signal of a login form).
+    If no password input becomes visible within the window, assume the user is already
+    authenticated.
+    """
+    try:
+        page.locator(_PASSWORD_SELECTOR).first.wait_for(state="visible", timeout=wait_ms)
+    except Exception:
+        return False
+    return _first_visible_any(page, _USERNAME_SELECTORS) is not None
 
 
 def _safe_fill(field: Locator, value: str, *, timeout_ms: int) -> None:
