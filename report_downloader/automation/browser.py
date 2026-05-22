@@ -31,17 +31,31 @@ _SUBMIT_SELECTORS = (
 
 @contextmanager
 def launch(*, headless: bool, downloads_dir: Path) -> Iterator[tuple[Browser, BrowserContext, Page]]:
-    """Launch Chromium, yield (browser, context, page); guarantee close on exit."""
+    """Launch Chromium in an isolated (incognito-equivalent) session.
+
+    Each call creates a fresh browser process with no shared cookies/cache from
+    other runs or the system Chrome. The --incognito arg also surfaces the
+    incognito badge in the Chrome window for visual confirmation.
+    """
     downloads_dir.mkdir(parents=True, exist_ok=True)
     with sync_playwright() as pw:
-        browser = pw.chromium.launch(headless=headless)
+        browser = pw.chromium.launch(
+            headless=headless,
+            args=["--incognito", "--disable-blink-features=AutomationControlled"],
+        )
         context = browser.new_context(accept_downloads=True)
         page = context.new_page()
         try:
             yield browser, context, page
         finally:
-            context.close()
-            browser.close()
+            try:
+                context.close()
+            except Exception:
+                pass
+            try:
+                browser.close()
+            except Exception:
+                pass
 
 
 def _first_visible(page: Page, selector: str) -> Optional[Locator]:
@@ -66,18 +80,31 @@ def _first_visible_any(page: Page, selectors: tuple[str, ...]) -> Optional[Locat
     return None
 
 
-def is_login_screen(page: Page, *, wait_ms: int = 10_000) -> bool:
+def is_login_screen(page: Page, *, wait_ms: int = 25_000) -> bool:
     """Return True if a login form appears within `wait_ms`.
 
-    Polls for a visible password input first (the most reliable signal of a login form).
-    If no password input becomes visible within the window, assume the user is already
-    authenticated.
+    Polls every 500ms instead of using a single wait_for, so transient errors
+    during a JS-triggered redirect (which raise from inside Playwright) don't
+    short-circuit the detection. Returns True only after a *visible* password
+    input has been confirmed, which is the most reliable login signal.
     """
-    try:
-        page.locator(_PASSWORD_SELECTOR).first.wait_for(state="visible", timeout=wait_ms)
-    except Exception:
-        return False
-    return _first_visible_any(page, _USERNAME_SELECTORS) is not None
+    end_ms = wait_ms
+    elapsed = 0
+    step_ms = 500
+    while elapsed < end_ms:
+        try:
+            pwd = page.locator(_PASSWORD_SELECTOR).first
+            if pwd.count() > 0 and pwd.is_visible(timeout=1_000):
+                return _first_visible_any(page, _USERNAME_SELECTORS) is not None
+        except Exception:
+            # Frame detached / page navigating / DOM not ready — keep polling.
+            pass
+        try:
+            page.wait_for_timeout(step_ms)
+        except Exception:
+            break
+        elapsed += step_ms
+    return False
 
 
 def _safe_fill(field: Locator, value: str, *, timeout_ms: int) -> None:
@@ -104,22 +131,38 @@ def _safe_fill(field: Locator, value: str, *, timeout_ms: int) -> None:
             raise LoginFailed(f"Could not enter credential into field: {msg}") from None
 
 
+def _poll_for_visible(page: Page, selector: str, *, timeout_ms: int, step_ms: int = 500) -> Optional[Locator]:
+    """Poll every step_ms for `selector` to be visible. Returns the Locator or None."""
+    elapsed = 0
+    while elapsed < timeout_ms:
+        try:
+            loc = _first_visible(page, selector)
+            if loc is not None:
+                return loc
+        except Exception:
+            pass
+        try:
+            page.wait_for_timeout(step_ms)
+        except Exception:
+            break
+        elapsed += step_ms
+    return None
+
+
 def login(page: Page, *, username: str, password: str, timeout_ms: int = 30_000) -> None:
     """Fill credentials and submit. Raise LoginFailed on any failure (with redacted message)."""
-    username_field = _first_visible_any(page, _USERNAME_SELECTORS)
+    username_field: Optional[Locator] = None
+    for sel in _USERNAME_SELECTORS:
+        username_field = _poll_for_visible(page, sel, timeout_ms=5_000)
+        if username_field is not None:
+            break
     if username_field is None:
         raise LoginFailed("Username input not visible on login page")
     _safe_fill(username_field, username, timeout_ms=timeout_ms)
 
     # Some sites reveal the password field only after the username is entered.
-    # Wait briefly for it to become visible.
-    password_field: Optional[Locator] = None
-    deadline_ms = timeout_ms
-    try:
-        page.locator(_PASSWORD_SELECTOR).first.wait_for(state="visible", timeout=deadline_ms)
-        password_field = _first_visible(page, _PASSWORD_SELECTOR)
-    except Exception:
-        password_field = None
+    # Poll up to timeout_ms for it.
+    password_field = _poll_for_visible(page, _PASSWORD_SELECTOR, timeout_ms=timeout_ms)
 
     if password_field is None:
         raise LoginFailed(
