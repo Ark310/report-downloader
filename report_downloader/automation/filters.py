@@ -32,6 +32,17 @@ _APPROVAL_DATE_START_ID = "2_Value_1"
 _APPROVAL_DATE_END_ID = "2_Value_2"
 
 
+def _by_id(element_id: str) -> str:
+    """Return a Playwright locator string that works for IDs starting with a digit.
+
+    CSS ID selectors (`#foo`) require the identifier to start with a letter
+    (or escape sequence). The target site uses IDs like '0_Option_Value' and
+    '1_Value_1' which break `#...` parsing, so we use an attribute selector.
+    """
+    escaped = element_id.replace("\\", "\\\\").replace('"', '\\"')
+    return f'[id="{escaped}"]'
+
+
 def _format_date(d: date) -> str:
     # Match the site's M/D/YYYY format (no leading zeros), e.g. 4/1/2026.
     return f"{d.month}/{d.day}/{d.year}"
@@ -57,10 +68,10 @@ def set_client(page: Page, client: str, *, timeout_ms: int = 10_000) -> None:
     The underlying element is a <select multiple>, so passing a single label
     to select_option replaces the prior selection rather than adding to it.
     """
-    select = page.locator(f"#{_CLIENT_SELECT_ID}")
+    select = page.locator(_by_id(_CLIENT_SELECT_ID))
     if select.count() == 0:
         raise ClientNotFound(
-            f"Client filter <select> '#{_CLIENT_SELECT_ID}' not found on the page"
+            f"Client filter <select> id={_CLIENT_SELECT_ID!r} not found on the page"
         )
     target = client.strip()
     if not target:
@@ -92,9 +103,9 @@ def set_client(page: Page, client: str, *, timeout_ms: int = 10_000) -> None:
 
 
 def _fill_date(page: Page, input_id: str, value: str, *, timeout_ms: int) -> None:
-    field = page.locator(f"#{input_id}")
+    field = page.locator(_by_id(input_id))
     if field.count() == 0:
-        raise RuntimeError(f"Date input '#{input_id}' not found on the page")
+        raise RuntimeError(f"Date input id={input_id!r} not found on the page")
     field.fill(value, timeout=timeout_ms)
     # Blur to trigger any onchange/validation handlers
     try:
