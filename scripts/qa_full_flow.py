@@ -26,7 +26,8 @@ import time
 from datetime import date
 from pathlib import Path
 
-from report_downloader.automation import browser, download, filters, report
+from report_downloader.automation import browser, download as download_mod, filters, report
+from report_downloader.automation.download import wait_for_ready
 
 URL = "http://reports.contoso.example/"
 OUT = Path(__file__).parent / "probe_output"
@@ -82,51 +83,26 @@ def catalogue_visible_inputs(page) -> list[dict]:
     }""")
 
 
-def find_cancel_button(page):
-    """Return the visible Cancel button locator, or None."""
-    for sel in ("button:has-text('Cancel')", "a:has-text('Cancel')", "#cancel_button"):
-        loc = page.locator(sel)
-        n = loc.count()
-        for i in range(n):
-            try:
-                if loc.nth(i).is_visible(timeout=500):
-                    return loc.nth(i)
-            except Exception:
-                continue
-    return None
-
-
-def wait_for_no_execution(page, *, timeout_ms: int = 60_000) -> None:
-    """Wait until the page is in a 'ready to execute' state.
-
-    Cancels any in-progress auto-execution we see, then waits for the
-    progress indicators to disappear and #execute_button to be enabled.
-    """
-    cancel = find_cancel_button(page)
-    if cancel is not None:
-        log("Detected Cancel button — clicking to abort auto-execution.")
-        try:
-            cancel.click(timeout=5_000)
-        except Exception as e:
-            log(f"  Cancel click raised: {e}")
-
-    # Wait for progress bar to go away
-    elapsed = 0
-    step = 500
-    while elapsed < timeout_ms:
-        bars = page.locator(".progress, .progress-bar, [role='progressbar']")
-        any_visible = False
-        for i in range(bars.count()):
-            try:
-                if bars.nth(i).is_visible(timeout=200):
-                    any_visible = True
-                    break
-            except Exception:
-                pass
-        if not any_visible:
-            return
-        page.wait_for_timeout(step)
-        elapsed += step
+def find_disconnect_candidates(page) -> list[dict]:
+    """Catalogue candidate disconnect/logout links."""
+    return page.evaluate("""() => {
+        const out = [];
+        const els = document.querySelectorAll('a, button');
+        els.forEach(el => {
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return;
+            const text = (el.textContent || '').trim();
+            if (/disconnect|log\\s*out|sign\\s*out/i.test(text)) {
+                out.push({
+                    tag: el.tagName,
+                    id: el.id,
+                    cls: (el.className || '').toString().slice(0, 80),
+                    text: text.slice(0, 60),
+                });
+            }
+        });
+        return out;
+    }""")
 
 
 def main() -> int:
@@ -195,9 +171,14 @@ def main() -> int:
         )
         log(f"  Wrote {len(cat)} visible elements to 03_visible_inputs.json")
 
-        log("--- Step 3: Cancel any in-progress auto-execution ---")
-        wait_for_no_execution(new_page, timeout_ms=30_000)
-        dump_dom(new_page, "04_after_cancel_wait")
+        log("--- Step 3: Wait for the initial auto-execution to complete ---")
+        try:
+            wait_for_ready(new_page, timeout_ms=180_000)
+            log("PASS: report is ready (auto-execution done, Execute button enabled).")
+        except Exception as e:
+            log(f"FAIL waiting for auto-execution to finish: {type(e).__name__}: {e}")
+            dump_dom(new_page, "04_wait_for_ready_failed")
+        dump_dom(new_page, "04_after_wait_for_ready")
 
         log("--- Step 4: Try set_client ---")
         try:
@@ -235,7 +216,7 @@ def main() -> int:
             return 0
 
         try:
-            saved = download.run_report_and_download(
+            saved = download_mod.run_report_and_download(
                 new_page,
                 client=test_client,
                 start_date=start_date,
@@ -245,6 +226,25 @@ def main() -> int:
         except Exception as e:
             log(f"FAIL at run_report_and_download: {type(e).__name__}: {e}")
             dump_dom(new_page, "07_download_failed")
+
+        log("--- Step 7: Catalogue Disconnect button candidates ---")
+        # Switch back to the original tab (where the menu lives, typically)
+        cand = find_disconnect_candidates(page)
+        log(f"Disconnect candidates on original tab: {json.dumps(cand)}")
+        cand_report = find_disconnect_candidates(new_page)
+        log(f"Disconnect candidates on report tab: {json.dumps(cand_report)}")
+        dump_dom(page, "08_pre_disconnect_main")
+        dump_dom(new_page, "08_pre_disconnect_report")
+
+        log("--- Step 8: Try browser.disconnect ---")
+        try:
+            ok = browser.disconnect(page)
+            log(f"browser.disconnect(page=main_tab) returned: {ok}")
+            if not ok:
+                ok_alt = browser.disconnect(new_page)
+                log(f"browser.disconnect(page=report_tab) returned: {ok_alt}")
+        except Exception as e:
+            log(f"disconnect raised: {type(e).__name__}: {e}")
 
         print("\n" + "=" * 70)
         print("Probe finished. Output in:")

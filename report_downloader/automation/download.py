@@ -1,4 +1,19 @@
-"""Run the report and capture the PDF download."""
+"""Run the report and capture the PDF download.
+
+The site's behaviour:
+- Navigating to /SWExecuteReport for *Client Time Dashboard V5* auto-runs the
+  report with the previous session's parameters. While that run is in
+  progress, the Execute button is replaced by a Cancel button.
+- After execution completes, the Execute button reappears and is enabled.
+- Clicking Execute re-runs with the currently-set filter values.
+
+`wait_for_ready` is used twice by the worker:
+  1. Right after opening the report tab — wait for the initial auto-run.
+  2. Inside `run_report_and_download` — wait for the explicit Execute click.
+
+It polls for visibility (not DOM-detach) because the site keeps hidden
+modal-template progress-bar elements in the DOM permanently.
+"""
 from __future__ import annotations
 
 from datetime import date
@@ -17,26 +32,55 @@ class PdfExportFailed(Exception):
     pass
 
 
-# Selectors for the post-Execute progress indicator. The site uses a Bootstrap
-# progress bar; we wait for any of these signals to clear.
 _PROGRESS_SELECTORS = ".progress, .progress-bar, [role='progressbar']"
 
 
-def _wait_for_results_loaded(page: Page, *, timeout_ms: int = 300_000) -> None:
-    """Wait until the post-Execute progress bar is gone and #execute_button is enabled."""
-    # 1. Wait for the progress bar to disappear (or never appear)
+def _any_progress_visible(page: Page) -> bool:
+    """True if at least one progress indicator is currently visible."""
+    bars = page.locator(_PROGRESS_SELECTORS)
+    n = bars.count()
+    for i in range(n):
+        try:
+            if bars.nth(i).is_visible(timeout=200):
+                return True
+        except Exception:
+            continue
+    return False
+
+
+def _execute_button_ready(page: Page) -> bool:
+    """True if #execute_button is present, visible, and enabled."""
     try:
-        page.wait_for_selector(_PROGRESS_SELECTORS, state="detached", timeout=timeout_ms)
+        return bool(page.evaluate(
+            """() => {
+                const b = document.getElementById('execute_button');
+                if (!b) return false;
+                if (b.disabled) return false;
+                const r = b.getBoundingClientRect();
+                if (r.width === 0 || r.height === 0) return false;
+                const s = window.getComputedStyle(b);
+                if (s.display === 'none' || s.visibility === 'hidden') return false;
+                return true;
+            }"""
+        ))
     except Exception:
-        # If it never appeared / was already gone, fall through to the next signal
-        pass
-    # 2. Wait for navigation/refresh to settle
-    page.wait_for_load_state("networkidle", timeout=timeout_ms)
-    # 3. Confirm execute_button is interactable again
-    page.wait_for_function(
-        "() => { const b = document.getElementById('execute_button'); "
-        "return b && !b.disabled; }",
-        timeout=timeout_ms,
+        return False
+
+
+def wait_for_ready(page: Page, *, timeout_ms: int = 300_000, step_ms: int = 500) -> None:
+    """Wait until no progress indicator is visible AND #execute_button is interactable."""
+    elapsed = 0
+    while elapsed < timeout_ms:
+        if not _any_progress_visible(page) and _execute_button_ready(page):
+            return
+        try:
+            page.wait_for_timeout(step_ms)
+        except Exception:
+            break
+        elapsed += step_ms
+    raise ResultsTimedOut(
+        f"Report did not reach 'ready' state within {timeout_ms // 1000}s "
+        f"(execute_button not enabled or a progress bar remained visible)."
     )
 
 
@@ -50,30 +94,37 @@ def run_report_and_download(
     download_timeout_ms: int = 60_000,
 ) -> Path:
     """Click Execute, wait for completion, export PDF, save under output_dir. Return saved path."""
+    # Pre-condition: page must be in a ready state before we click Execute.
+    # The worker should have called wait_for_ready already, but call it again
+    # defensively in case we're re-entered from a previous run-and-download.
+    wait_for_ready(page, timeout_ms=execute_timeout_ms)
+
     page.locator("#execute_button").click()
     try:
-        _wait_for_results_loaded(page, timeout_ms=execute_timeout_ms)
+        wait_for_ready(page, timeout_ms=execute_timeout_ms)
     except Exception as e:
         raise ResultsTimedOut(f"Report did not finish within {execute_timeout_ms // 1000}s") from e
 
     # Open Results dropdown
     results_toggle = page.locator(
-        "button:has-text('Results'), a:has-text('Results')"
+        "a.dropdown-toggle:has-text('Results'), button:has-text('Results'), a:has-text('Results')"
     ).first
     results_toggle.click()
 
-    pdf_item = page.locator("a:has-text('View PDF Result'), li:has-text('View PDF Result') a").first
+    pdf_item = page.locator(
+        "a:has-text('View PDF Result'), li:has-text('View PDF Result') a"
+    ).first
     if pdf_item.count() == 0:
         raise PdfExportFailed("'View PDF Result' option not found in Results dropdown")
 
     try:
         with page.expect_download(timeout=download_timeout_ms) as dl_info:
             pdf_item.click()
-        download = dl_info.value
+        downloaded = dl_info.value
     except Exception as e:
         raise PdfExportFailed("PDF download did not start within timeout") from e
 
     target_name = build_filename(client, start_date)
     target_path = resolve_unique_path(output_dir / target_name)
-    download.save_as(target_path)
+    downloaded.save_as(target_path)
     return target_path

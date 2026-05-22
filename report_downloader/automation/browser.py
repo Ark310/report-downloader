@@ -28,6 +28,20 @@ _SUBMIT_SELECTORS = (
     "button:has-text('Log in')",
     "button:has-text('Sign in')",
 )
+_DISCONNECT_SELECTORS = (
+    'a:text-is("Disconnect")',
+    'button:text-is("Disconnect")',
+    'a:has-text("Disconnect")',
+    'button:has-text("Disconnect")',
+    'a:text-is("Logout")',
+    'a:text-is("Log out")',
+    'a:text-is("Sign out")',
+    'a:has-text("Logout")',
+    'a:has-text("Log out")',
+    'a:has-text("Sign out")',
+    '#logout',
+    '#disconnect',
+)
 
 
 @contextmanager
@@ -198,3 +212,26 @@ def login(page: Page, *, username: str, password: str, timeout_ms: int = 30_000)
     raise LoginFailed(
         "Login form still visible after submit — check credentials or the site state"
     )
+
+
+def disconnect(page: Page, *, timeout_ms: int = 10_000) -> bool:
+    """Click a visible Disconnect/Logout link to cleanly end the session.
+
+    Returns True if a disconnect button was found and clicked, False otherwise.
+    Does not raise — disconnecting is best-effort cleanup.
+    """
+    target = _first_visible_any(page, _DISCONNECT_SELECTORS)
+    if target is None:
+        return False
+    try:
+        target.click(timeout=timeout_ms)
+    except Exception:
+        return False
+    # Best-effort: wait briefly for the page to navigate back to a logged-out
+    # state (visible password input reappears, or URL changes). Don't fail if
+    # neither happens.
+    try:
+        page.wait_for_timeout(1_500)
+    except Exception:
+        pass
+    return True

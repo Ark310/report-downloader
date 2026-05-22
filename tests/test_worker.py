@@ -43,6 +43,9 @@ class FakeAutomation:
         self.calls.append("open_report")
         return "report_page"
 
+    def wait_for_ready(self, page):
+        self.calls.append("wait_for_ready")
+
     def snapshot_url(self, page) -> str:
         return "http://snap"
 
@@ -62,6 +65,10 @@ class FakeAutomation:
             raise RuntimeError(f"download failed: {client}")
         self.calls.append(f"download:{client}")
         return output_dir / f"{client}.pdf"
+
+    def disconnect(self, page) -> bool:
+        self.calls.append("disconnect")
+        return True
 
 
 def _spec(clients, tmp_path):
@@ -89,10 +96,17 @@ def test_happy_path_logs_in_when_needed_and_processes_all_clients(tmp_path):
     run_job(_spec(["Acme", "Beta"], tmp_path), auto, q, stop)
 
     assert "login:alice" in auto.calls
+    assert "wait_for_ready" in auto.calls
     assert "client:Acme" in auto.calls
     assert "download:Acme" in auto.calls
     assert "client:Beta" in auto.calls
     assert "download:Beta" in auto.calls
+    assert "disconnect" in auto.calls
+    # wait_for_ready must happen exactly once, before the first client
+    assert auto.calls.index("wait_for_ready") < auto.calls.index("client:Acme")
+    assert auto.calls.count("wait_for_ready") == 1
+    # No reset_to between clients
+    assert not any(c.startswith("reset:") for c in auto.calls)
 
     events = _collect_events(q)
     summary = [e for e in events if isinstance(e, SummaryEvent)][0]
@@ -201,3 +215,21 @@ def test_redact_handles_empty_password(tmp_path):
     run_job(spec, auto, q, threading.Event())
     # Just confirm the run completed without raising and emitted a summary.
     assert any(isinstance(e, SummaryEvent) for e in _collect_events(q))
+
+
+def test_disconnect_still_runs_when_some_clients_fail(tmp_path):
+    """Even if a per-client failure occurred, disconnect should still fire."""
+    auto = FakeAutomation(is_login_screen=False, client_failures=["Beta"])
+    q: queue.Queue = queue.Queue()
+    run_job(_spec(["Acme", "Beta"], tmp_path), auto, q, threading.Event())
+    assert "disconnect" in auto.calls
+
+
+def test_disconnect_does_not_run_when_stop_pressed(tmp_path):
+    """When the user clicks Stop, we abort immediately and skip disconnect."""
+    auto = FakeAutomation(is_login_screen=False)
+    q: queue.Queue = queue.Queue()
+    stop = threading.Event()
+    stop.set()  # pre-set, so we abort on the first stop check
+    run_job(_spec(["Acme"], tmp_path), auto, q, stop)
+    assert "disconnect" not in auto.calls

@@ -35,11 +35,13 @@ class Automation(Protocol):
     def is_login(self, page) -> bool: ...
     def login(self, page, *, username: str, password: str) -> None: ...
     def open_report(self, context, page): ...
+    def wait_for_ready(self, page) -> None: ...
     def snapshot_url(self, page) -> str: ...
     def reset_to(self, page, url: str) -> None: ...
     def set_client(self, page, client: str) -> None: ...
     def set_dates(self, page, start: date, end: date) -> None: ...
     def run_and_download(self, page, *, client: str, start_date: date, output_dir: Path) -> Path: ...
+    def disconnect(self, page) -> bool: ...
 
 
 def _check_stop(stop_flag: threading.Event) -> None:
@@ -81,7 +83,10 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
 
                 log("Opening 'Client Time Dashboard V5'.")
                 report_page = auto.open_report(context, page)
-                snapshot_url = auto.snapshot_url(report_page)
+
+                log("Waiting for the initial auto-execution to finish before setting filters...")
+                auto.wait_for_ready(report_page)
+                log("Report is ready.")
 
                 total = len(spec.clients)
                 for i, client in enumerate(spec.clients, 1):
@@ -89,7 +94,6 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
                     events.put(ProgressEvent(current=i, total=total, label=client))
                     log(f"[{i}/{total}] {client} — preparing.")
                     try:
-                        auto.reset_to(report_page, snapshot_url)
                         auto.set_client(report_page, client)
                         auto.set_dates(report_page, spec.start_date, spec.end_date)
 
@@ -108,6 +112,15 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
                         log(f"[{i}/{total}] {client} — FAILED: {e}", LogLevel.ERROR)
                         failures.append((client, _redact(str(e), spec.password)))
                         continue
+
+                # Cleanly end the session before closing the browser.
+                try:
+                    if auto.disconnect(page):
+                        log("Disconnected from session.")
+                    else:
+                        log("No Disconnect button found; closing browser anyway.")
+                except Exception as e:  # noqa: BLE001
+                    log(f"Disconnect step raised (non-fatal): {e}", LogLevel.ERROR)
         except StopRequested:
             log("Stopped by user. Aborting remaining clients.", LogLevel.ERROR)
         except Exception as e:  # noqa: BLE001

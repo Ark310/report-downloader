@@ -30,6 +30,9 @@ class PlaywrightAutomation:
     def open_report(self, context, page):
         return report.open_report(context, page)
 
+    def wait_for_ready(self, page) -> None:
+        download.wait_for_ready(page)
+
     def snapshot_url(self, page) -> str:
         return page.url
 
@@ -51,3 +54,6 @@ class PlaywrightAutomation:
         return download.run_report_and_download(
             page, client=client, start_date=start_date, output_dir=output_dir
         )
+
+    def disconnect(self, page) -> bool:
+        return browser.disconnect(page)
