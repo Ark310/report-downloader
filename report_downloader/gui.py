@@ -4,7 +4,7 @@ from __future__ import annotations
 import queue
 import threading
 import tkinter as tk
-from datetime import date, timedelta
+from datetime import date, datetime, timedelta
 from pathlib import Path
 from tkinter import filedialog, ttk
 
@@ -240,7 +240,6 @@ class ReportDownloaderApp:
         self.log_text.config(state="disabled")
 
     def _append_log(self, msg: str, *, error: bool = False) -> None:
-        from datetime import datetime
         stamp = datetime.now().strftime("%H:%M:%S")
         line = f"[{stamp}] {msg}\n"
         self.log_text.config(state="normal")

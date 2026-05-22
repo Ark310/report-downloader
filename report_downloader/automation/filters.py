@@ -1,7 +1,6 @@
 """Set the Client autocomplete and the TASK DATE / APPROVAL DATE ranges."""
 from __future__ import annotations
 
-import re
 from datetime import date
 
 from playwright.sync_api import Page

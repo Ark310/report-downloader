@@ -3,12 +3,11 @@ import threading
 from dataclasses import dataclass, field
 from datetime import date
 from pathlib import Path
-from typing import Callable, List
-from unittest.mock import MagicMock
+from typing import List
 
 import pytest
 
-from report_downloader.events import LogEvent, LogLevel, ProgressEvent, SummaryEvent
+from report_downloader.events import LogEvent, LogLevel, ProgressEvent, SummaryEvent, drain
 from report_downloader.worker import Automation, JobSpec, run_job
 
 
@@ -79,12 +78,7 @@ def _spec(clients, tmp_path):
 
 
 def _collect_events(q):
-    out = []
-    while True:
-        try:
-            out.append(q.get_nowait())
-        except queue.Empty:
-            return out
+    return drain(q)
 
 
 def test_happy_path_logs_in_when_needed_and_processes_all_clients(tmp_path):
