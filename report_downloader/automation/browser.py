@@ -21,6 +21,7 @@ _USERNAME_SELECTORS = (
 )
 _PASSWORD_SELECTOR = "input[type='password']"
 _SUBMIT_SELECTORS = (
+    "#login-modal-submit",
     "button[type='submit']",
     "input[type='submit']",
     "button:has-text('Login')",
@@ -83,19 +84,18 @@ def _first_visible_any(page: Page, selectors: tuple[str, ...]) -> Optional[Locat
 def is_login_screen(page: Page, *, wait_ms: int = 25_000) -> bool:
     """Return True if a login form appears within `wait_ms`.
 
-    Polls every 500ms instead of using a single wait_for, so transient errors
-    during a JS-triggered redirect (which raise from inside Playwright) don't
-    short-circuit the detection. Returns True only after a *visible* password
-    input has been confirmed, which is the most reliable login signal.
+    Polls every 500ms instead of using a single wait_for. Crucially, it scans
+    ALL password inputs (the target site has multiple — most are hidden modal
+    fields; we want the one in the visible login modal). Only returns True
+    after a visible password AND a visible username input have both been seen.
     """
-    end_ms = wait_ms
     elapsed = 0
     step_ms = 500
-    while elapsed < end_ms:
+    while elapsed < wait_ms:
         try:
-            pwd = page.locator(_PASSWORD_SELECTOR).first
-            if pwd.count() > 0 and pwd.is_visible(timeout=1_000):
-                return _first_visible_any(page, _USERNAME_SELECTORS) is not None
+            pwd = _first_visible(page, _PASSWORD_SELECTOR)
+            if pwd is not None and _first_visible_any(page, _USERNAME_SELECTORS) is not None:
+                return True
         except Exception:
             # Frame detached / page navigating / DOM not ready — keep polling.
             pass

@@ -10,3 +10,4 @@ dist/
 %LOCALAPPDATA%/
 config.json
 run_*.log
+scripts/probe_output/
