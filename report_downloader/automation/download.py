@@ -151,6 +151,22 @@ def _open_results_dropdown(page: Page, *, timeout_ms: int = 5_000) -> None:
         )
 
 
+def _pick_pdf_download(captured: list):
+    """From the list of captured Download objects, return the most-likely PDF.
+
+    Strategy: prefer a download whose suggested filename ends with '.pdf';
+    otherwise fall back to the first capture.
+    """
+    for d in captured:
+        try:
+            suggested = (d.suggested_filename or "").lower()
+        except Exception:
+            suggested = ""
+        if suggested.endswith(".pdf"):
+            return d
+    return captured[0]
+
+
 def run_report_and_download(
     page: Page,
     *,
@@ -158,9 +174,20 @@ def run_report_and_download(
     start_date: date,
     output_dir: Path,
     execute_timeout_ms: int = 300_000,
-    download_timeout_ms: int = 60_000,
+    download_timeout_ms: int = 180_000,
+    extra_settle_ms: int = 2_000,
 ) -> Path:
-    """Click Execute, wait for completion, export PDF, save under output_dir. Return saved path."""
+    """Click Execute, wait for completion, export PDF, save under output_dir. Return saved path.
+
+    Args:
+        download_timeout_ms: maximum time to wait for the FIRST download event
+            after clicking 'View PDF Result'. Default is 3 minutes — larger
+            clients with more data take longer server-side to generate.
+        extra_settle_ms: after the first download is captured, wait this many
+            additional milliseconds before picking one. Lets us prefer a later
+            '.pdf'-suffixed download over an earlier non-PDF event (e.g. a
+            redirect stub).
+    """
     # Pre-condition: page must be in a ready state before we click Execute.
     wait_for_ready(page, timeout_ms=execute_timeout_ms)
 
@@ -181,6 +208,7 @@ def run_report_and_download(
     # also caught. Hook every existing page AND any new page opened later.
     context = page.context
     captured: list = []
+    new_pages: list = []
 
     def _on_download(dl):
         captured.append(dl)
@@ -191,59 +219,105 @@ def run_report_and_download(
         except Exception:
             pass
 
-    for existing in context.pages:
-        _hook_page(existing)
-    context.on("page", _hook_page)
-
-    # Also wait for new pages — if the PDF opens in a popup tab we want to
-    # close it afterwards (so subsequent clients don't pile up extra tabs).
-    new_pages: list = []
-
     def _on_new_page(p):
         new_pages.append(p)
+        _hook_page(p)
 
+    for existing in context.pages:
+        _hook_page(existing)
     context.on("page", _on_new_page)
 
     try:
-        pdf_item.click()
-    except Exception as e:
-        raise PdfExportFailed(f"Click on 'View PDF Result' failed: {e}") from None
-
-    # Poll for a download event from any page in the context.
-    elapsed = 0
-    step_ms = 500
-    while elapsed < download_timeout_ms and not captured:
         try:
-            page.wait_for_timeout(step_ms)
-        except Exception:
-            break
-        elapsed += step_ms
+            pdf_item.click()
+        except Exception as e:
+            raise PdfExportFailed(f"Click on 'View PDF Result' failed: {e}") from None
 
-    if not captured:
-        # Helpful diagnostics: did a new page open at least?
-        urls = []
-        for p in new_pages:
+        # Poll for the FIRST download event.
+        elapsed = 0
+        step_ms = 500
+        while elapsed < download_timeout_ms and not captured:
             try:
-                urls.append(p.url)
+                page.wait_for_timeout(step_ms)
             except Exception:
-                pass
-        detail = f" New pages opened: {urls}" if urls else " No new pages opened."
-        raise PdfExportFailed(
-            f"PDF download did not start within {download_timeout_ms // 1000}s."
-            + detail
-        )
+                break
+            elapsed += step_ms
 
-    downloaded = captured[0]
-    target_name = build_filename(client, start_date)
-    target_path = resolve_unique_path(output_dir / target_name)
-    downloaded.save_as(target_path)
+        if not captured:
+            urls = []
+            for p in new_pages:
+                try:
+                    urls.append(p.url)
+                except Exception:
+                    pass
+            detail = f" New pages opened: {urls}" if urls else " No new pages opened."
+            raise PdfExportFailed(
+                f"PDF download did not start within {download_timeout_ms // 1000}s."
+                + detail
+            )
 
-    # Tidy up any popup tabs the export may have opened so the next client
-    # doesn't see a stale or in-progress popup.
-    for p in new_pages:
+        # Once the first event fires, wait briefly for any follow-up
+        # downloads — sometimes a stub event fires before the real PDF.
         try:
-            p.close()
+            page.wait_for_timeout(extra_settle_ms)
         except Exception:
             pass
 
-    return target_path
+        downloaded = _pick_pdf_download(captured)
+        target_name = build_filename(client, start_date)
+        target_path = resolve_unique_path(output_dir / target_name)
+
+        # save_as is documented to block until the download is fully copied.
+        try:
+            downloaded.save_as(target_path)
+        except Exception as e:
+            raise PdfExportFailed(f"save_as failed for {target_path.name}: {e}") from None
+
+        # Defensive: confirm the download finished and the file is on disk
+        # with reasonable size before we let the caller move on to the next
+        # client. Without this we have observed iterating ahead before the
+        # PDF was fully written, which corrupted the previous client's file.
+        try:
+            actual = downloaded.path()
+            if actual is None or not Path(str(actual)).exists():
+                raise PdfExportFailed(
+                    f"Playwright reports download.path() missing for {target_name}"
+                )
+        except Exception as e:
+            # path() can raise if the browser context was closed; tolerate
+            # only if our copy already exists with non-zero size.
+            if not (target_path.exists() and target_path.stat().st_size > 0):
+                raise PdfExportFailed(
+                    f"Download did not complete cleanly for {target_name}: {e}"
+                ) from None
+
+        if not target_path.exists():
+            raise PdfExportFailed(f"Saved PDF missing at {target_path}")
+        if target_path.stat().st_size == 0:
+            try:
+                target_path.unlink()
+            except Exception:
+                pass
+            raise PdfExportFailed(f"Saved PDF is empty (0 bytes) at {target_path.name}")
+
+        # Only NOW is it safe to close popup tabs (the download is fully
+        # written and we don't need the page anymore).
+        for p in new_pages:
+            try:
+                p.close()
+            except Exception:
+                pass
+
+        return target_path
+    finally:
+        # Detach the listeners we installed so they don't accumulate across
+        # consecutive client iterations and fire into dead lists.
+        try:
+            context.remove_listener("page", _on_new_page)
+        except Exception:
+            pass
+        for p in list(context.pages):
+            try:
+                p.remove_listener("download", _on_download)
+            except Exception:
+                pass
