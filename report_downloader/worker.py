@@ -47,13 +47,20 @@ def _check_stop(stop_flag: threading.Event) -> None:
         raise StopRequested()
 
 
+def _redact(msg: str, secret: str) -> str:
+    """Replace every occurrence of `secret` in `msg` with ***. Safe when secret is empty."""
+    if not secret:
+        return msg
+    return msg.replace(secret, "***")
+
+
 def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event) -> None:
     """Run a full job. Emits LogEvent / ProgressEvent / SummaryEvent into `events`."""
     successes: List[str] = []
     failures: List[tuple[str, str]] = []
 
     def log(msg: str, level: LogLevel = LogLevel.INFO) -> None:
-        events.put(LogEvent(level=level, message=msg))
+        events.put(LogEvent(level=level, message=_redact(msg, spec.password)))
 
     with tempfile.TemporaryDirectory(prefix="rd_dl_") as tmp_dl:
         downloads_dir = Path(tmp_dl)
@@ -99,7 +106,7 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
                         raise
                     except Exception as e:  # noqa: BLE001
                         log(f"[{i}/{total}] {client} — FAILED: {e}", LogLevel.ERROR)
-                        failures.append((client, str(e)))
+                        failures.append((client, _redact(str(e), spec.password)))
                         continue
         except StopRequested:
             log("Stopped by user. Aborting remaining clients.", LogLevel.ERROR)

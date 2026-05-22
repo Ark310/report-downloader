@@ -150,3 +150,54 @@ def test_progress_events_emitted_per_client(tmp_path):
     progress = [e for e in _collect_events(q) if isinstance(e, ProgressEvent)]
     assert (progress[0].current, progress[0].total, progress[0].label) == (1, 2, "Acme")
     assert (progress[1].current, progress[1].total, progress[1].label) == (2, 2, "Beta")
+
+
+def test_password_never_appears_in_log_events(tmp_path):
+    """Even if an automation method raises with the password embedded, log redacts it."""
+    secret = "dummy-hunter2!"
+
+    class LeakyAutomation(FakeAutomation):
+        def login(self, page, *, username, password):
+            # Simulate Playwright echoing the password back in an error
+            raise RuntimeError(f'Locator.fill: fill("{password}") failed; element not visible')
+
+    auto = LeakyAutomation(is_login_screen=True)
+    q: queue.Queue = queue.Queue()
+    spec = JobSpec(
+        url="http://x/",
+        username="alice",
+        password=secret,
+        clients=["Acme"],
+        start_date=date(2026, 4, 1),
+        end_date=date(2026, 4, 30),
+        output_dir=tmp_path,
+        headless=True,
+    )
+
+    run_job(spec, auto, q, threading.Event())
+
+    for ev in _collect_events(q):
+        if isinstance(ev, LogEvent):
+            assert secret not in ev.message, f"password leaked into log: {ev.message!r}"
+        elif isinstance(ev, SummaryEvent):
+            for _, reason in ev.failures:
+                assert secret not in reason
+
+
+def test_redact_handles_empty_password(tmp_path):
+    """If password is empty, log messages pass through unchanged (no substitution)."""
+    auto = FakeAutomation(is_login_screen=False)
+    q: queue.Queue = queue.Queue()
+    spec = JobSpec(
+        url="http://x/",
+        username="alice",
+        password="",
+        clients=["Acme"],
+        start_date=date(2026, 4, 1),
+        end_date=date(2026, 4, 30),
+        output_dir=tmp_path,
+        headless=True,
+    )
+    run_job(spec, auto, q, threading.Event())
+    # Just confirm the run completed without raising and emitted a summary.
+    assert any(isinstance(e, SummaryEvent) for e in _collect_events(q))
