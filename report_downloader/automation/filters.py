@@ -62,6 +62,20 @@ def _available_client_labels(page: Page) -> list[str]:
         return []
 
 
+def _currently_selected_labels(page: Page) -> list[str]:
+    """Return the labels of any currently-selected options in the client <select>."""
+    try:
+        return page.evaluate(
+            f"""() => {{
+                const s = document.getElementById({_CLIENT_SELECT_ID!r});
+                if (!s) return [];
+                return Array.from(s.selectedOptions).map(o => (o.label || o.textContent || '').trim());
+            }}"""
+        ) or []
+    except Exception:
+        return []
+
+
 def set_client(page: Page, client: str, *, timeout_ms: int = 10_000) -> None:
     """Replace the Client filter selection with exactly the named client.
 
@@ -93,6 +107,14 @@ def set_client(page: Page, client: str, *, timeout_ms: int = 10_000) -> None:
         raise ClientNotFound(
             f"Client {target!r} not in the dropdown. Available: [{preview}{more}]"
         )
+
+    # No-op if the only currently-selected option already matches. Re-selecting
+    # the same option on a Bootstrap-Select multi-select still fires deselect+
+    # select change events, which has been observed to destabilise the page
+    # state and lead to "Target closed" failures on the subsequent Execute.
+    currently = _currently_selected_labels(page)
+    if len(currently) == 1 and currently[0].strip().casefold() == matched.strip().casefold():
+        return
 
     try:
         select.select_option(label=matched, timeout=timeout_ms)

@@ -83,20 +83,51 @@ def _execute_button_ready(page: Page) -> bool:
 
 
 def wait_for_ready(page: Page, *, timeout_ms: int = 300_000, step_ms: int = 500) -> None:
-    """Wait until no progress indicator is visible AND #execute_button is interactable."""
+    """Wait until no progress indicator is visible AND #execute_button is interactable.
+
+    Tolerates transient errors during page transitions (Playwright raises
+    'Execution context was destroyed' or similar while the page navigates).
+    Bails fast only if the page is conclusively closed.
+    """
     elapsed = 0
+    consecutive_errors = 0
+    last_error: Exception | None = None
     while elapsed < timeout_ms:
+        # If the page itself was closed, no amount of polling will help.
+        try:
+            if page.is_closed():
+                raise ResultsTimedOut(
+                    "Report page was closed before wait_for_ready could complete"
+                )
+        except ResultsTimedOut:
+            raise
+        except Exception:
+            pass  # is_closed() itself raising is fine — proceed to retry
+
         if not _any_progress_visible(page) and _execute_button_ready(page):
             return
+
         try:
             page.wait_for_timeout(step_ms)
-        except Exception:
-            break
+            consecutive_errors = 0
+        except Exception as e:
+            last_error = e
+            consecutive_errors += 1
+            # Five consecutive failures (~2.5s) implies the page is unreachable.
+            if consecutive_errors >= 5:
+                raise ResultsTimedOut(
+                    f"Report page became unreachable after {elapsed/1000:.1f}s. "
+                    f"Last error: {type(e).__name__}: {e}"
+                ) from None
         elapsed += step_ms
-    raise ResultsTimedOut(
+
+    msg = (
         f"Report did not reach 'ready' state within {timeout_ms // 1000}s "
-        f"(execute_button not enabled or a progress bar remained visible)."
+        f"(execute_button not 'Execute' or a progress bar remained visible)."
     )
+    if last_error is not None:
+        msg += f" Last transient error: {type(last_error).__name__}: {last_error}"
+    raise ResultsTimedOut(msg)
 
 
 def _first_visible(page: Page, selector: str) -> object | None:
@@ -194,8 +225,14 @@ def run_report_and_download(
     page.locator("#execute_button").click()
     try:
         wait_for_ready(page, timeout_ms=execute_timeout_ms)
+    except ResultsTimedOut:
+        # Already has a useful message — re-raise as-is.
+        raise
     except Exception as e:
-        raise ResultsTimedOut(f"Report did not finish within {execute_timeout_ms // 1000}s") from e
+        # Unexpected exception class — wrap with the real type + message.
+        raise ResultsTimedOut(
+            f"Report wait failed after Execute click: {type(e).__name__}: {e}"
+        ) from e
 
     # Open the Results dropdown (idempotent — skips if already open).
     _open_results_dropdown(page, timeout_ms=10_000)
