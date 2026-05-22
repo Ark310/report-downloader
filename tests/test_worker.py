@@ -46,12 +46,6 @@ class FakeAutomation:
     def wait_for_ready(self, page):
         self.calls.append("wait_for_ready")
 
-    def snapshot_url(self, page) -> str:
-        return "http://snap"
-
-    def reset_to(self, page, url: str):
-        self.calls.append(f"reset:{url}")
-
     def set_client(self, page, client: str):
         if client in self.client_failures:
             raise RuntimeError(f"client not found: {client}")

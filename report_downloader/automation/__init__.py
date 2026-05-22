@@ -33,16 +33,6 @@ class PlaywrightAutomation:
     def wait_for_ready(self, page) -> None:
         download.wait_for_ready(page)
 
-    def snapshot_url(self, page) -> str:
-        return page.url
-
-    def reset_to(self, page, url: str) -> None:
-        page.goto(url, wait_until="load")
-        try:
-            page.wait_for_load_state("networkidle", timeout=10_000)
-        except Exception:
-            pass
-
     def set_client(self, page, client: str) -> None:
         filters.set_client(page, client)
 
