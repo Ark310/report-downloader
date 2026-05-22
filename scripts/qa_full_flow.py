@@ -1,27 +1,32 @@
-"""Interactive end-to-end QA probe.
+"""Interactive end-to-end QA probe (deep version).
 
-Opens a visible Chromium window, lets the user log in manually (one time —
-your credentials never touch this script), then drives the rest of the flow:
-  1. Detect that login succeeded
-  2. Click the 'Reports' nav item if needed
-  3. Find and click 'Client Time Dashboard V5'
-  4. Wait for the new tab with #execute_button
-  5. Inspect the report parameters page (client filter, date inputs, results dropdown)
+Drives the FULL automation flow against a live login session you provide
+manually:
+  1. Open visible incognito Chromium
+  2. You log in manually (credentials never touch this script)
+  3. Script verifies login, clicks Reports nav, opens 'Client Time Dashboard V5'
+  4. Dumps the params-page HTML + an inventory of every visible input
+  5. Asks you for a test client name + date range (typed in terminal)
+  6. Cancels any in-progress auto-execution
+  7. Tries to set the client filter, set both date ranges
+  8. Clicks Execute, waits for completion
+  9. Opens Results dropdown, clicks View PDF Result, saves the PDF
+
+Each step writes a screenshot + log line; on failure, the relevant DOM
+context is captured to scripts/probe_output/ so selectors can be tuned.
 
 Run with:
     set PYTHONPATH=. && .\\.venv\\Scripts\\python.exe scripts\\qa_full_flow.py
-
-You enter credentials in the browser window. The terminal will prompt you
-to press Enter after you've logged in successfully.
 """
 from __future__ import annotations
 
 import json
 import sys
 import time
+from datetime import date
 from pathlib import Path
 
-from report_downloader.automation import browser, report
+from report_downloader.automation import browser, download, filters, report
 
 URL = "http://reports.contoso.example/"
 OUT = Path(__file__).parent / "probe_output"
@@ -36,12 +41,117 @@ def log(msg: str) -> None:
     print(line, flush=True)
 
 
-def main() -> int:
-    downloads = OUT / "downloads"
-    log("Opening visible Chromium (incognito). Please log in manually.")
-    log(f"URL: {URL}")
+def dump_dom(page, name: str) -> None:
+    (OUT / f"{name}.html").write_text(page.content(), encoding="utf-8")
+    try:
+        page.screenshot(path=str(OUT / f"{name}.png"), full_page=True)
+    except Exception as e:
+        log(f"  (screenshot {name} failed: {e})")
 
-    with browser.launch(headless=False, downloads_dir=downloads) as (br, ctx, page):
+
+def catalogue_visible_inputs(page) -> list[dict]:
+    return page.evaluate("""() => {
+        const out = [];
+        const inputs = document.querySelectorAll('input, button, a.dropdown-toggle');
+        inputs.forEach(el => {
+            const rect = el.getBoundingClientRect();
+            if (rect.width === 0 || rect.height === 0) return;
+            // Find a label/description: previous text node, parent text, sibling text
+            let context = '';
+            let p = el.parentElement;
+            for (let i = 0; i < 4 && p; i++) {
+                const t = (p.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 80);
+                if (t && t !== context) { context = t; break; }
+                p = p.parentElement;
+            }
+            out.push({
+                tag: el.tagName,
+                type: el.type || '',
+                id: el.id,
+                cls: (el.className || '').toString().slice(0, 80),
+                placeholder: el.placeholder || '',
+                value: (el.value || '').slice(0, 40),
+                text: (el.textContent || '').trim().slice(0, 40),
+                context: context.slice(0, 120),
+                x: Math.round(rect.x),
+                y: Math.round(rect.y),
+                w: Math.round(rect.width),
+            });
+        });
+        return out;
+    }""")
+
+
+def find_cancel_button(page):
+    """Return the visible Cancel button locator, or None."""
+    for sel in ("button:has-text('Cancel')", "a:has-text('Cancel')", "#cancel_button"):
+        loc = page.locator(sel)
+        n = loc.count()
+        for i in range(n):
+            try:
+                if loc.nth(i).is_visible(timeout=500):
+                    return loc.nth(i)
+            except Exception:
+                continue
+    return None
+
+
+def wait_for_no_execution(page, *, timeout_ms: int = 60_000) -> None:
+    """Wait until the page is in a 'ready to execute' state.
+
+    Cancels any in-progress auto-execution we see, then waits for the
+    progress indicators to disappear and #execute_button to be enabled.
+    """
+    cancel = find_cancel_button(page)
+    if cancel is not None:
+        log("Detected Cancel button — clicking to abort auto-execution.")
+        try:
+            cancel.click(timeout=5_000)
+        except Exception as e:
+            log(f"  Cancel click raised: {e}")
+
+    # Wait for progress bar to go away
+    elapsed = 0
+    step = 500
+    while elapsed < timeout_ms:
+        bars = page.locator(".progress, .progress-bar, [role='progressbar']")
+        any_visible = False
+        for i in range(bars.count()):
+            try:
+                if bars.nth(i).is_visible(timeout=200):
+                    any_visible = True
+                    break
+            except Exception:
+                pass
+        if not any_visible:
+            return
+        page.wait_for_timeout(step)
+        elapsed += step
+
+
+def main() -> int:
+    downloads_dir = OUT / "downloads"
+    downloads_dir.mkdir(parents=True, exist_ok=True)
+
+    print("\n" + "=" * 70)
+    print("QA full-flow probe — drives the automation against the live site")
+    print("=" * 70)
+    test_client = input("Enter a TEST client name (must exist in the site): ").strip()
+    if not test_client:
+        print("No client provided — aborting.")
+        return 2
+    start_str = input("Start date YYYY-MM-DD (Enter for 2026-04-01): ").strip() or "2026-04-01"
+    end_str = input("End date YYYY-MM-DD (Enter for 2026-04-30): ").strip() or "2026-04-30"
+    try:
+        start_date = date.fromisoformat(start_str)
+        end_date = date.fromisoformat(end_str)
+    except ValueError as e:
+        print(f"Bad date: {e}")
+        return 2
+    log(f"Test client: {test_client!r}, dates: {start_date} → {end_date}")
+
+    with browser.launch(headless=False, downloads_dir=downloads_dir) as (br, ctx, page):
+        log(f"Navigating to {URL}")
         page.goto(URL, wait_until="load", timeout=60_000)
         try:
             page.wait_for_load_state("networkidle", timeout=10_000)
@@ -49,108 +159,95 @@ def main() -> int:
             pass
 
         print("\n" + "=" * 70)
-        print("BROWSER IS OPEN. Please log in using your real credentials.")
-        print("After you see the post-login page (any view), come back here")
-        print("and press Enter.")
+        print("Browser open. LOG IN MANUALLY in the browser window.")
+        print("Then come back here and press Enter.")
         print("=" * 70)
         try:
             input(">>> Press Enter after you have successfully logged in: ")
         except EOFError:
-            log("No interactive input available; aborting.")
             return 2
 
-        log("Got it. Verifying login succeeded ...")
-        # The visible password input should now be gone.
         if browser._first_visible(page, browser._PASSWORD_SELECTOR) is not None:
-            log("FAIL: a visible password input is still on the page — did login succeed?")
-            page.screenshot(path=str(OUT / "qa_01_not_logged_in.png"), full_page=True)
-            input("Press Enter to close the browser...")
+            log("FAIL: visible password input still present — login not detected.")
+            dump_dom(page, "01_login_not_detected")
             return 1
-        log("PASS: no visible password input — login confirmed.")
+        log("PASS: login confirmed (no visible password input).")
+        dump_dom(page, "01_post_login")
 
-        log(f"Current URL: {page.url}")
-        page.screenshot(path=str(OUT / "qa_01_post_login.png"), full_page=True)
-
-        # Snapshot: is the report link already visible, or do we need to click Reports?
-        link_visible = report._wait_for_report_link_visible(page, timeout_ms=2_000)
-        log(f"'{report.REPORT_NAME}' link visible immediately after login? {link_visible}")
-
-        if not link_visible:
-            log("Looking for 'Reports' nav item to click ...")
-            # Catalogue candidates so we know what selectors actually match
-            for sel in report._REPORTS_NAV_SELECTORS:
-                try:
-                    n = page.locator(sel).count()
-                    log(f"  selector {sel!r}: {n} match(es)")
-                    if n > 0:
-                        for i in range(min(n, 3)):
-                            try:
-                                vis = page.locator(sel).nth(i).is_visible(timeout=500)
-                                txt = (page.locator(sel).nth(i).inner_text() or "").strip()[:60]
-                                log(f"    [{i}] visible={vis} text={txt!r}")
-                            except Exception as e:
-                                log(f"    [{i}] error: {e}")
-                except Exception as e:
-                    log(f"  selector {sel!r} raised: {e}")
-
-            clicked = report._try_open_reports_panel(page)
-            log(f"_try_open_reports_panel returned: {clicked}")
-            page.screenshot(path=str(OUT / "qa_02_after_reports_click.png"), full_page=True)
-
-            link_visible = report._wait_for_report_link_visible(page, timeout_ms=15_000)
-            log(f"'{report.REPORT_NAME}' link visible after Reports click? {link_visible}")
-
-        if not link_visible:
-            log("FAIL: could not get the report list to show the target report.")
-            page.screenshot(path=str(OUT / "qa_03_no_report_link.png"), full_page=True)
-            input("Press Enter to close the browser...")
+        log("--- Step 1: Open report list and click target report ---")
+        try:
+            new_page = report.open_report(ctx, page)
+            log(f"PASS: opened report tab at {new_page.url}")
+            dump_dom(new_page, "02_report_params_initial")
+        except Exception as e:
+            log(f"FAIL at open_report: {type(e).__name__}: {e}")
+            dump_dom(page, "02_open_report_failed")
+            input("Press Enter to close...")
             return 3
 
-        log(f"PASS: '{report.REPORT_NAME}' link is visible. Clicking it ...")
-        link = page.locator(f"a:has-text('{report.REPORT_NAME}')").first
+        log("--- Step 2: Dump full visible-input catalogue from params page ---")
+        # Give it a beat for any auto-execute to render its widgets
+        new_page.wait_for_timeout(3_000)
+        dump_dom(new_page, "03_params_after_3s")
+        cat = catalogue_visible_inputs(new_page)
+        (OUT / "03_visible_inputs.json").write_text(
+            json.dumps(cat, indent=2), encoding="utf-8"
+        )
+        log(f"  Wrote {len(cat)} visible elements to 03_visible_inputs.json")
+
+        log("--- Step 3: Cancel any in-progress auto-execution ---")
+        wait_for_no_execution(new_page, timeout_ms=30_000)
+        dump_dom(new_page, "04_after_cancel_wait")
+
+        log("--- Step 4: Try set_client ---")
         try:
-            with ctx.expect_page(timeout=30_000) as popup_info:
-                link.click()
-            new_page = popup_info.value
-            log(f"New tab opened. URL: {new_page.url}")
-            new_page.wait_for_load_state("load", timeout=30_000)
-            new_page.wait_for_selector("#execute_button", timeout=30_000)
-            log("PASS: #execute_button visible on the new tab.")
-            new_page.screenshot(path=str(OUT / "qa_04_report_params_page.png"), full_page=True)
+            filters.set_client(new_page, test_client)
+            log(f"PASS: set_client({test_client!r}) returned")
+            dump_dom(new_page, "05_after_set_client")
         except Exception as e:
-            log(f"FAIL: opening report tab raised: {type(e).__name__}: {e}")
-            page.screenshot(path=str(OUT / "qa_04_open_report_failed.png"), full_page=True)
-            input("Press Enter to close the browser...")
-            return 4
+            log(f"FAIL at set_client: {type(e).__name__}: {e}")
+            dump_dom(new_page, "05_set_client_failed")
+            # Don't bail — also probe what's there
+            log("  Continuing diagnostics ...")
 
-        # Catalogue the report-parameters page
-        log("--- Inspecting report-parameters DOM ---")
-        labels = new_page.evaluate("""() => {
-            const out = [];
-            const rows = document.querySelectorAll('tr');
-            rows.forEach(tr => {
-                const txt = (tr.textContent || '').replace(/\\s+/g, ' ').trim().slice(0, 120);
-                const inputs = tr.querySelectorAll('input.form-control');
-                if (inputs.length > 0 || /CLIENT|DATE/i.test(txt)) {
-                    out.push({text: txt, inputs: inputs.length});
-                }
-            });
-            return out.slice(0, 30);
-        }""")
-        log(f"Relevant rows: {json.dumps(labels, indent=2)}")
+        log("--- Step 5: Try set_task_date + set_approval_date ---")
+        try:
+            filters.set_task_date(new_page, start_date, end_date)
+            log(f"PASS: set_task_date({start_date}, {end_date})")
+        except Exception as e:
+            log(f"FAIL at set_task_date: {type(e).__name__}: {e}")
+            dump_dom(new_page, "06_set_task_date_failed")
 
-        # Look for Results dropdown candidates
-        results_btn = new_page.evaluate("""() => {
-            const all = Array.from(document.querySelectorAll('button, a'));
-            return all
-                .filter(el => /^\\s*Results\\s*$/i.test((el.textContent || '').trim()))
-                .map(el => ({tag: el.tagName, cls: el.className, id: el.id, text: el.textContent.trim()}))
-                .slice(0, 5);
-        }""")
-        log(f"Results dropdown candidates: {json.dumps(results_btn)}")
+        try:
+            filters.set_approval_date(new_page, start_date, end_date)
+            log(f"PASS: set_approval_date({start_date}, {end_date})")
+        except Exception as e:
+            log(f"FAIL at set_approval_date: {type(e).__name__}: {e}")
+            dump_dom(new_page, "06_set_approval_date_failed")
+
+        dump_dom(new_page, "06_after_filters_set")
+
+        log("--- Step 6: Click Execute and wait for results ---")
+        proceed = input("Proceed with Execute + PDF download? [y/N]: ").strip().lower()
+        if proceed != "y":
+            log("User declined to proceed past filter-setting. Stopping diagnostics here.")
+            input("Press Enter to close...")
+            return 0
+
+        try:
+            saved = download.run_report_and_download(
+                new_page,
+                client=test_client,
+                start_date=start_date,
+                output_dir=downloads_dir,
+            )
+            log(f"PASS: PDF saved to {saved}")
+        except Exception as e:
+            log(f"FAIL at run_report_and_download: {type(e).__name__}: {e}")
+            dump_dom(new_page, "07_download_failed")
 
         print("\n" + "=" * 70)
-        print("QA PROBE COMPLETE. Screenshots and log are in:")
+        print("Probe finished. Output in:")
         print(f"  {OUT}")
         print("Press Enter to close the browser.")
         print("=" * 70)
