@@ -99,6 +99,58 @@ def wait_for_ready(page: Page, *, timeout_ms: int = 300_000, step_ms: int = 500)
     )
 
 
+def _first_visible(page: Page, selector: str) -> object | None:
+    """Return the first visible Locator match for selector, or None."""
+    loc = page.locator(selector)
+    n = loc.count()
+    for i in range(n):
+        try:
+            if loc.nth(i).is_visible(timeout=200):
+                return loc.nth(i)
+        except Exception:
+            continue
+    return None
+
+
+def _wait_for_any_visible(page: Page, selector: str, *, timeout_ms: int, step_ms: int = 300):
+    """Poll for any visible match of `selector`. Returns the Locator or None."""
+    elapsed = 0
+    while elapsed < timeout_ms:
+        found = _first_visible(page, selector)
+        if found is not None:
+            return found
+        try:
+            page.wait_for_timeout(step_ms)
+        except Exception:
+            break
+        elapsed += step_ms
+    return None
+
+
+def _open_results_dropdown(page: Page, *, timeout_ms: int = 5_000) -> None:
+    """Click the Results dropdown if it's not already showing menu items."""
+    # If a PDF item is already visible, the menu is open.
+    if _first_visible(page, "a:has-text('View PDF Result')") is not None:
+        return
+    toggle = (
+        _first_visible(page, "a.dropdown-toggle:has-text('Results')")
+        or _first_visible(page, "button:has-text('Results')")
+        or _first_visible(page, "a:has-text('Results')")
+    )
+    if toggle is None:
+        raise PdfExportFailed("Results dropdown toggle not found on the page")
+    toggle.click()
+    visible_item = _wait_for_any_visible(
+        page,
+        "a:has-text('View PDF Result')",
+        timeout_ms=timeout_ms,
+    )
+    if visible_item is None:
+        raise PdfExportFailed(
+            f"Results dropdown did not show 'View PDF Result' within {timeout_ms // 1000}s"
+        )
+
+
 def run_report_and_download(
     page: Page,
     *,
@@ -110,8 +162,6 @@ def run_report_and_download(
 ) -> Path:
     """Click Execute, wait for completion, export PDF, save under output_dir. Return saved path."""
     # Pre-condition: page must be in a ready state before we click Execute.
-    # The worker should have called wait_for_ready already, but call it again
-    # defensively in case we're re-entered from a previous run-and-download.
     wait_for_ready(page, timeout_ms=execute_timeout_ms)
 
     page.locator("#execute_button").click()
@@ -120,26 +170,80 @@ def run_report_and_download(
     except Exception as e:
         raise ResultsTimedOut(f"Report did not finish within {execute_timeout_ms // 1000}s") from e
 
-    # Open Results dropdown
-    results_toggle = page.locator(
-        "a.dropdown-toggle:has-text('Results'), button:has-text('Results'), a:has-text('Results')"
-    ).first
-    results_toggle.click()
+    # Open the Results dropdown (idempotent — skips if already open).
+    _open_results_dropdown(page, timeout_ms=10_000)
 
-    pdf_item = page.locator(
-        "a:has-text('View PDF Result'), li:has-text('View PDF Result') a"
-    ).first
-    if pdf_item.count() == 0:
-        raise PdfExportFailed("'View PDF Result' option not found in Results dropdown")
+    pdf_item = _first_visible(page, "a:has-text('View PDF Result')")
+    if pdf_item is None:
+        raise PdfExportFailed("'View PDF Result' option not visible in Results dropdown")
+
+    # Capture downloads at the context level so popup-initiated downloads are
+    # also caught. Hook every existing page AND any new page opened later.
+    context = page.context
+    captured: list = []
+
+    def _on_download(dl):
+        captured.append(dl)
+
+    def _hook_page(p):
+        try:
+            p.on("download", _on_download)
+        except Exception:
+            pass
+
+    for existing in context.pages:
+        _hook_page(existing)
+    context.on("page", _hook_page)
+
+    # Also wait for new pages — if the PDF opens in a popup tab we want to
+    # close it afterwards (so subsequent clients don't pile up extra tabs).
+    new_pages: list = []
+
+    def _on_new_page(p):
+        new_pages.append(p)
+
+    context.on("page", _on_new_page)
 
     try:
-        with page.expect_download(timeout=download_timeout_ms) as dl_info:
-            pdf_item.click()
-        downloaded = dl_info.value
+        pdf_item.click()
     except Exception as e:
-        raise PdfExportFailed("PDF download did not start within timeout") from e
+        raise PdfExportFailed(f"Click on 'View PDF Result' failed: {e}") from None
 
+    # Poll for a download event from any page in the context.
+    elapsed = 0
+    step_ms = 500
+    while elapsed < download_timeout_ms and not captured:
+        try:
+            page.wait_for_timeout(step_ms)
+        except Exception:
+            break
+        elapsed += step_ms
+
+    if not captured:
+        # Helpful diagnostics: did a new page open at least?
+        urls = []
+        for p in new_pages:
+            try:
+                urls.append(p.url)
+            except Exception:
+                pass
+        detail = f" New pages opened: {urls}" if urls else " No new pages opened."
+        raise PdfExportFailed(
+            f"PDF download did not start within {download_timeout_ms // 1000}s."
+            + detail
+        )
+
+    downloaded = captured[0]
     target_name = build_filename(client, start_date)
     target_path = resolve_unique_path(output_dir / target_name)
     downloaded.save_as(target_path)
+
+    # Tidy up any popup tabs the export may have opened so the next client
+    # doesn't see a stale or in-progress popup.
+    for p in new_pages:
+        try:
+            p.close()
+        except Exception:
+            pass
+
     return target_path
