@@ -157,7 +157,27 @@ def main() -> int:
     except ValueError as e:
         print(f"Bad date: {e}")
         return 2
-    log(f"Test client: {test_client!r}, dates: {start_date} → {end_date}")
+
+    print()
+    print("Which reports to test?")
+    print("  [1] Total Effort only")
+    print("  [2] Momentum only")
+    print("  [3] Both, sequentially (Enter)")
+    pick = input("Pick 1, 2, or 3 (Enter for 3): ").strip() or "3"
+    from report_downloader.reports import MOMENTUM, TOTAL_EFFORT
+    reports_to_test = {
+        "1": [TOTAL_EFFORT],
+        "2": [MOMENTUM],
+        "3": [TOTAL_EFFORT, MOMENTUM],
+    }.get(pick)
+    if reports_to_test is None:
+        print("Bad selection; aborting.")
+        return 2
+
+    log(
+        f"Test client: {test_client!r}, dates: {start_date} → {end_date}, "
+        f"reports: {[r.filename_suffix for r in reports_to_test]}"
+    )
 
     with browser.launch(headless=False, downloads_dir=downloads_dir) as (br, ctx, page):
         logged_in = False
@@ -186,31 +206,9 @@ def main() -> int:
             logged_in = True
             dump_dom(page, "01_post_login")
 
-            log("--- Step 1: Open report list and click target report ---")
-            try:
-                new_page = report.open_report(ctx, page)
-                log(f"PASS: opened report tab at {new_page.url}")
-            except Exception as e:
-                log(f"FAIL at open_report: {type(e).__name__}: {e}")
-                dump_dom(page, "02_open_report_failed")
-                return 3
-
-            # IMPORTANT: wait for the auto-execute to settle BEFORE introspecting.
-            # Doing DOM dumps / page.evaluate while the page is mid-navigation
-            # raises 'Execution context was destroyed'.
-            log("--- Step 2: Wait for the initial auto-execution to complete ---")
-            try:
-                wait_for_ready(new_page, timeout_ms=180_000)
-                log("PASS: report is ready (Execute button shows 'Execute' again).")
-            except Exception as e:
-                log(f"FAIL waiting for auto-execution to finish: {type(e).__name__}: {e}")
-                dump_dom(new_page, "04_wait_for_ready_failed")
-                # Don't return — try to introspect anyway
-            dump_dom(new_page, "04_after_wait_for_ready")
-
             log("--- Step 3: Dump visible-input catalogue from the now-stable page ---")
             try:
-                cat = catalogue_visible_inputs(new_page)
+                cat = catalogue_visible_inputs(page)
                 (OUT / "03_visible_inputs.json").write_text(
                     json.dumps(cat, indent=2), encoding="utf-8"
                 )
@@ -218,52 +216,73 @@ def main() -> int:
             except Exception as e:
                 log(f"  catalogue failed: {type(e).__name__}: {e}")
 
-            log("--- Step 4: Try set_client ---")
-            try:
-                filters.set_client(new_page, test_client)
-                log(f"PASS: set_client({test_client!r}) returned")
-                dump_dom(new_page, "05_after_set_client")
-            except Exception as e:
-                log(f"FAIL at set_client: {type(e).__name__}: {e}")
-                dump_dom(new_page, "05_set_client_failed")
-                log("  Continuing diagnostics ...")
-
-            log("--- Step 5: Try set_task_date + set_approval_date ---")
-            try:
-                filters.set_task_date(new_page, start_date, end_date)
-                log(f"PASS: set_task_date({start_date}, {end_date})")
-            except Exception as e:
-                log(f"FAIL at set_task_date: {type(e).__name__}: {e}")
-                dump_dom(new_page, "06_set_task_date_failed")
-
-            try:
-                filters.set_approval_date(new_page, start_date, end_date)
-                log(f"PASS: set_approval_date({start_date}, {end_date})")
-            except Exception as e:
-                log(f"FAIL at set_approval_date: {type(e).__name__}: {e}")
-                dump_dom(new_page, "06_set_approval_date_failed")
-
-            dump_dom(new_page, "06_after_filters_set")
-
-            log("--- Step 6: Click Execute and wait for results ---")
-            try:
-                proceed = input("Proceed with Execute + PDF download? [y/N]: ").strip().lower()
-            except (EOFError, KeyboardInterrupt):
-                proceed = "n"
-            if proceed != "y":
-                log("User declined to proceed past filter-setting. Stopping diagnostics here.")
-            else:
+            for r_idx, rdef in enumerate(reports_to_test, 1):
+                log(f"\n▶ Report {r_idx} of {len(reports_to_test)}: {rdef.filename_suffix} ({rdef.link_text!r})")
                 try:
-                    saved = download_mod.run_report_and_download(
-                        new_page,
-                        client=test_client,
-                        start_date=start_date,
-                        output_dir=downloads_dir,
-                    )
-                    log(f"PASS: PDF saved to {saved}")
+                    new_page = report.open_report(ctx, page, link_text=rdef.link_text)
+                    log(f"PASS: opened report tab at {new_page.url}")
                 except Exception as e:
-                    log(f"FAIL at run_report_and_download: {type(e).__name__}: {e}")
-                    dump_dom(new_page, "07_download_failed")
+                    log(f"FAIL at open_report({rdef.link_text!r}): {type(e).__name__}: {e}")
+                    dump_dom(page, f"02_open_report_failed_{rdef.filename_suffix}")
+                    continue
+
+                log("--- Wait for the initial auto-execution to complete ---")
+                try:
+                    wait_for_ready(new_page, timeout_ms=180_000)
+                    log("PASS: report is ready.")
+                except Exception as e:
+                    log(f"FAIL waiting for ready: {type(e).__name__}: {e}")
+                    dump_dom(new_page, f"04_wait_for_ready_failed_{rdef.filename_suffix}")
+                dump_dom(new_page, f"04_after_ready_{rdef.filename_suffix}")
+
+                log(f"--- Try set_client('{test_client}') ---")
+                try:
+                    filters.set_client(new_page, test_client)
+                    log("PASS: set_client returned")
+                except Exception as e:
+                    log(f"FAIL at set_client: {type(e).__name__}: {e}")
+                    dump_dom(new_page, f"05_set_client_failed_{rdef.filename_suffix}")
+
+                log(f"--- Try set_dates(indices={rdef.date_filter_indices}) ---")
+                try:
+                    filters.set_dates(
+                        new_page, start_date, end_date, rdef.date_filter_indices,
+                    )
+                    log("PASS: set_dates returned")
+                except Exception as e:
+                    log(f"FAIL at set_dates: {type(e).__name__}: {e}")
+                    dump_dom(new_page, f"06_set_dates_failed_{rdef.filename_suffix}")
+
+                dump_dom(new_page, f"06_after_filters_set_{rdef.filename_suffix}")
+
+                log("--- Click Execute, wait, download ---")
+                try:
+                    proceed = input(
+                        f"Proceed with Execute + PDF download for {rdef.filename_suffix}? [y/N]: "
+                    ).strip().lower()
+                except (EOFError, KeyboardInterrupt):
+                    proceed = "n"
+                if proceed != "y":
+                    log("User declined; skipping download for this report.")
+                else:
+                    try:
+                        saved = download_mod.run_report_and_download(
+                            new_page,
+                            client=test_client,
+                            start_date=start_date,
+                            output_dir=downloads_dir,
+                            filename_suffix=rdef.filename_suffix,
+                        )
+                        log(f"PASS: PDF saved to {saved}")
+                    except Exception as e:
+                        log(f"FAIL at run_report_and_download: {type(e).__name__}: {e}")
+                        dump_dom(new_page, f"07_download_failed_{rdef.filename_suffix}")
+
+                # Close the tab before opening the next report
+                try:
+                    new_page.close()
+                except Exception:
+                    pass
 
             log("--- Step 7: Catalogue Disconnect button candidates ---")
             try:
@@ -271,13 +290,7 @@ def main() -> int:
                 log(f"Disconnect candidates on original tab: {json.dumps(cand)}")
             except Exception as e:
                 log(f"  candidates on main tab failed: {type(e).__name__}: {e}")
-            try:
-                cand_report = find_disconnect_candidates(new_page)
-                log(f"Disconnect candidates on report tab: {json.dumps(cand_report)}")
-            except Exception as e:
-                log(f"  candidates on report tab failed: {type(e).__name__}: {e}")
             dump_dom(page, "08_pre_disconnect_main")
-            dump_dom(new_page, "08_pre_disconnect_report")
 
         except KeyboardInterrupt:
             log("Interrupted by user (Ctrl-C).")
