@@ -265,6 +265,7 @@ def run_report_and_download(
     client: str,
     start_date: date,
     output_dir: Path,
+    filename_suffix: str,
     execute_timeout_ms: int = 300_000,
     download_timeout_ms: int = 180_000,
     extra_settle_ms: int = 2_000,
@@ -272,6 +273,8 @@ def run_report_and_download(
     """Click Execute, wait for completion, export PDF, save under output_dir. Return saved path.
 
     Args:
+        filename_suffix: Trailing word(s) before .pdf in the saved filename,
+            e.g. 'Total Effort' or 'Momentum'. Passed through to build_filename.
         download_timeout_ms: maximum time to wait for the FIRST download event
             after clicking 'View PDF Result'. Default is 3 minutes — larger
             clients with more data take longer server-side to generate.
@@ -376,7 +379,7 @@ def run_report_and_download(
             pass
 
         downloaded = _pick_pdf_download(captured)
-        target_name = build_filename(client, start_date)
+        target_name = build_filename(client, start_date, suffix=filename_suffix)
         target_path = resolve_unique_path(output_dir / target_name)
 
         # save_as is documented to block until the download is fully copied.
