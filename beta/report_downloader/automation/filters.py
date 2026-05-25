@@ -1,4 +1,4 @@
-"""Set the Client filter and the TASK DATE / APPROVAL DATE ranges.
+"""Set the Client filter and date-range filter inputs.
 
 Selectors are derived from the actual DOM of the Client Time Dashboard V5
 report parameters page:
@@ -7,8 +7,9 @@ report parameters page:
     matching a client name (e.g. "Fabrikam", "Northwind", "Tailspin Toys"). To set the
     selection we drive the underlying <select> via select_option, which
     fires change events and updates the visual UI.
-  - TASK DATE inputs are #1_Value_1 (start) and #1_Value_2 (end).
-  - APPROVAL DATE inputs are #2_Value_1 (start) and #2_Value_2 (end).
+  - Date filters use numeric indices: TASK DATE is index 1, APPROVAL DATE
+    is index 2, Event Date is index 4, etc. Start uses <i>_Value_1 and
+    end uses <i>_Value_2.
 
 We do NOT interact with the visible dropdown-toggle buttons because
 they're disabled (`disabled` class) while the report auto-executes;
@@ -26,10 +27,6 @@ class ClientNotFound(Exception):
 
 
 _CLIENT_SELECT_ID = "0_Option_Value"
-_TASK_DATE_START_ID = "1_Value_1"
-_TASK_DATE_END_ID = "1_Value_2"
-_APPROVAL_DATE_START_ID = "2_Value_1"
-_APPROVAL_DATE_END_ID = "2_Value_2"
 
 
 def _by_id(element_id: str) -> str:
@@ -136,11 +133,24 @@ def _fill_date(page: Page, input_id: str, value: str, *, timeout_ms: int) -> Non
         pass
 
 
-def set_task_date(page: Page, start: date, end: date, *, timeout_ms: int = 10_000) -> None:
-    _fill_date(page, _TASK_DATE_START_ID, _format_date(start), timeout_ms=timeout_ms)
-    _fill_date(page, _TASK_DATE_END_ID, _format_date(end), timeout_ms=timeout_ms)
+def set_dates(
+    page: Page,
+    start: date,
+    end: date,
+    indices: tuple[int, ...],
+    *,
+    timeout_ms: int = 10_000,
+) -> None:
+    """Fill the start/end date inputs for each filter index given.
 
-
-def set_approval_date(page: Page, start: date, end: date, *, timeout_ms: int = 10_000) -> None:
-    _fill_date(page, _APPROVAL_DATE_START_ID, _format_date(start), timeout_ms=timeout_ms)
-    _fill_date(page, _APPROVAL_DATE_END_ID, _format_date(end), timeout_ms=timeout_ms)
+    For each index `i`, fills <i>_Value_1 (start) and <i>_Value_2 (end). The
+    site numbers filter columns left-to-right starting at 0; the Client filter
+    is at index 0. Date filters live wherever the report puts them, e.g.
+    TASK DATE at index 1 and APPROVAL DATE at index 2 in 'Client Time
+    Dashboard V5', or Event Date at index 4 in 'Client Momentum Dashboard V4'.
+    """
+    start_str = _format_date(start)
+    end_str = _format_date(end)
+    for i in indices:
+        _fill_date(page, f"{i}_Value_1", start_str, timeout_ms=timeout_ms)
+        _fill_date(page, f"{i}_Value_2", end_str, timeout_ms=timeout_ms)
