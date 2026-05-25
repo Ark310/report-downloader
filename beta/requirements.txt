@@ -1,0 +1,6 @@
+playwright==1.49.0
+tkcalendar==1.6.1
+pywin32==308
+pytest==8.3.4
+pytest-mock==3.14.0
+pyinstaller==6.11.1
