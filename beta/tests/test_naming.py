@@ -48,3 +48,29 @@ def test_resolve_unique_path_multiple_collisions(tmp_path: Path):
 def test_build_filename_rejects_empty_client():
     with pytest.raises(ValueError):
         build_filename("   ", date(2026, 4, 1))
+
+
+def test_build_filename_default_suffix_is_total_effort():
+    # Sanity check: default behaviour unchanged from V1.
+    assert build_filename("Acme Corp", date(2026, 4, 1)) == "Acme Corp April 2026 Total Effort.pdf"
+
+
+def test_build_filename_accepts_momentum_suffix():
+    assert (
+        build_filename("Acme Corp", date(2026, 4, 1), suffix="Momentum")
+        == "Acme Corp April 2026 Momentum.pdf"
+    )
+
+
+def test_build_filename_accepts_arbitrary_suffix():
+    assert (
+        build_filename("Acme Corp", date(2026, 4, 1), suffix="Quarterly Roll-Up")
+        == "Acme Corp April 2026 Quarterly Roll-Up.pdf"
+    )
+
+
+def test_build_filename_strips_client_with_custom_suffix():
+    assert (
+        build_filename("  Beta  ", date(2026, 4, 1), suffix="Momentum")
+        == "Beta April 2026 Momentum.pdf"
+    )
