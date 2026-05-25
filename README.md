@@ -1,4 +1,4 @@
-# Report Downloader (Beta — V2 with Momentum report)
+# Report Downloader
 
 Automates the monthly *Client Time Dashboard V5* ("Total Effort") and *Client Momentum Dashboard V4* ("Momentum") PDF exports from `reports.contoso.example` for one or many client organizations, with a checkbox to pick either or both.
 
