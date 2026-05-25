@@ -1,5 +1,7 @@
 # Building Report Downloader
 
+**This is the beta build** that adds the Client Momentum Dashboard V4 ("Momentum") report alongside V1's Client Time Dashboard V5 ("Total Effort"). It produces `ReportDownloaderBeta.exe` — distinct from V1's `ReportDownloader.exe` — so both versions can coexist during testing. After approval, the merge replaces V1's executable; until then V1 stays the production .exe.
+
 ## Prerequisites
 
 - Python 3.11+ on **Windows** (the app is Windows-only — it uses DPAPI for credentials and Tkinter for the UI)
@@ -24,7 +26,7 @@ This installs Python deps and downloads the Chromium build that Playwright will 
 pyinstaller build.spec
 ```
 
-This produces a single executable at `dist\ReportDownloader.exe`. The exe bundles:
+Output: `beta\dist\ReportDownloaderBeta.exe` (single file, bundles Chromium). The exe bundles:
 
 - The Python runtime
 - Playwright + the Chromium binaries it downloaded
