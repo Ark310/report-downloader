@@ -19,7 +19,7 @@ from report_downloader.events import (
     SummaryEvent,
     drain,
 )
-from report_downloader.validators import ValidationError, validate_inputs
+from report_downloader.validators import ValidationError, parse_reports, validate_inputs
 from report_downloader.worker import JobSpec, run_job
 
 
@@ -81,9 +81,26 @@ class ReportDownloaderApp:
         self.clients_entry = ttk.Entry(frm, textvariable=self.clients_var)
         self.clients_entry.grid(row=row, column=1, columnspan=2, sticky="we", **pad)
         row += 1
-        ttk.Label(frm, text="(comma-separated — one report per client)", foreground="#666").grid(
+        ttk.Label(frm, text="(comma-separated — one PDF per client per selected report)", foreground="#666").grid(
             row=row, column=1, sticky="w", padx=8
         )
+        row += 1
+
+        ttk.Label(frm, text="Reports").grid(row=row, column=0, sticky="ne", **pad)
+        reports_frame = ttk.Frame(frm)
+        reports_frame.grid(row=row, column=1, columnspan=2, sticky="w", **pad)
+        self.total_effort_var = tk.BooleanVar(value=True)
+        self.momentum_var = tk.BooleanVar(value=True)
+        ttk.Checkbutton(
+            reports_frame,
+            text="Total Effort  (Client Time Dashboard V5)",
+            variable=self.total_effort_var,
+        ).pack(anchor="w")
+        ttk.Checkbutton(
+            reports_frame,
+            text="Momentum  (Client Momentum Dashboard V4)",
+            variable=self.momentum_var,
+        ).pack(anchor="w")
         row += 1
 
         ttk.Label(frm, text="Start date").grid(row=row, column=0, sticky="e", **pad)
@@ -115,9 +132,13 @@ class ReportDownloaderApp:
         row += 1
 
         self.progress_bar = ttk.Progressbar(frm, mode="determinate", maximum=1)
-        self.progress_bar.grid(row=row, column=0, columnspan=2, sticky="we", **pad)
-        self.progress_label = ttk.Label(frm, text="Idle")
-        self.progress_label.grid(row=row, column=2, sticky="w", **pad)
+        self.progress_bar.grid(row=row, column=0, columnspan=3, sticky="we", **pad)
+        row += 1
+        self.progress_report_label = ttk.Label(frm, text="")
+        self.progress_report_label.grid(row=row, column=0, columnspan=3, sticky="w", padx=8)
+        row += 1
+        self.progress_client_label = ttk.Label(frm, text="Idle")
+        self.progress_client_label.grid(row=row, column=0, columnspan=3, sticky="w", padx=8)
         row += 1
 
         log_frame = ttk.LabelFrame(frm, text="Progress log")
@@ -189,6 +210,10 @@ class ReportDownloaderApp:
                 end_date=self.end_picker.get_date(),
                 output_folder=self.output_var.get(),
             )
+            reports = parse_reports(
+                total_effort=self.total_effort_var.get(),
+                momentum=self.momentum_var.get(),
+            )
         except ValidationError as e:
             self.error_label.config(text=e.message)
             return
@@ -203,6 +228,7 @@ class ReportDownloaderApp:
             username=self.username_var.get(),
             password=self.password_var.get(),
             clients=clients,
+            reports=reports,
             start_date=self.start_picker.get_date(),
             end_date=self.end_picker.get_date(),
             output_dir=Path(self.output_var.get()),
@@ -229,7 +255,15 @@ class ReportDownloaderApp:
                 self._append_log(ev.message, error=ev.level == LogLevel.ERROR)
             elif isinstance(ev, ProgressEvent):
                 self.progress_bar.config(maximum=ev.total, value=ev.current)
-                self.progress_label.config(text=f"Org {ev.current} of {ev.total} — {ev.label}")
+                if ev.report_total > 1:
+                    self.progress_report_label.config(
+                        text=f"Report {ev.report_current} of {ev.report_total} — {ev.report_label}"
+                    )
+                else:
+                    self.progress_report_label.config(text=ev.report_label)
+                self.progress_client_label.config(
+                    text=f"Org {ev.current} of {ev.total} — {ev.label}"
+                )
             elif isinstance(ev, SummaryEvent):
                 self._on_done()
         self.root.after(100, self._poll_events)
@@ -237,7 +271,8 @@ class ReportDownloaderApp:
     def _on_done(self) -> None:
         self.start_btn.config(state="normal")
         self.stop_btn.config(state="disabled")
-        self.progress_label.config(text="Idle")
+        self.progress_report_label.config(text="")
+        self.progress_client_label.config(text="Idle")
 
     # ---------- Log ----------
     def _make_log_readonly(self) -> None:
