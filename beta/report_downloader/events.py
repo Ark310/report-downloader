@@ -23,6 +23,9 @@ class ProgressEvent:
     current: int
     total: int
     label: str
+    report_current: int = 1
+    report_total: int = 1
+    report_label: str = ""
 
 
 @dataclass

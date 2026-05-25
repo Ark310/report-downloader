@@ -43,3 +43,23 @@ def test_drain_returns_all_pending_events_and_leaves_queue_empty():
 def test_drain_on_empty_queue_returns_empty_list():
     q: queue.Queue = queue.Queue()
     assert drain(q) == []
+
+
+def test_progress_event_report_fields_default_to_single_report():
+    e = ProgressEvent(current=1, total=3, label="Acme")
+    assert e.report_current == 1
+    assert e.report_total == 1
+    assert e.report_label == ""
+
+
+def test_progress_event_with_explicit_report_fields():
+    e = ProgressEvent(
+        current=2, total=3, label="Northwind",
+        report_current=2, report_total=2, report_label="Momentum",
+    )
+    assert e.current == 2
+    assert e.total == 3
+    assert e.label == "Northwind"
+    assert e.report_current == 2
+    assert e.report_total == 2
+    assert e.report_label == "Momentum"
