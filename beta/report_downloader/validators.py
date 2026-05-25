@@ -65,3 +65,21 @@ def validate_inputs(
     validate_dates(start_date, end_date)
     validate_output_folder(output_folder)
     return clients
+
+
+def parse_reports(*, total_effort: bool, momentum: bool) -> List["ReportDefinition"]:
+    """Translate the GUI's two checkbox booleans into an ordered list of reports.
+
+    Order is fixed (Total Effort first, Momentum second) regardless of argument
+    spelling. Raises ValidationError if neither is checked.
+    """
+    from report_downloader.reports import MOMENTUM, TOTAL_EFFORT
+
+    out: List["ReportDefinition"] = []
+    if total_effort:
+        out.append(TOTAL_EFFORT)
+    if momentum:
+        out.append(MOMENTUM)
+    if not out:
+        raise ValidationError("reports", "Pick at least one report to run")
+    return out

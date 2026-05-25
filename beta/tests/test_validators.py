@@ -3,9 +3,11 @@ from pathlib import Path
 
 import pytest
 
+from report_downloader.reports import MOMENTUM, TOTAL_EFFORT
 from report_downloader.validators import (
     ValidationError,
     parse_clients,
+    parse_reports,
     validate_dates,
     validate_inputs,
     validate_output_folder,
@@ -86,3 +88,27 @@ def test_validate_inputs_happy_path(tmp_path: Path):
         output_folder=str(tmp_path),
     )
     assert clients == ["Acme", "Beta"]
+
+
+def test_parse_reports_both_checked():
+    assert parse_reports(total_effort=True, momentum=True) == [TOTAL_EFFORT, MOMENTUM]
+
+
+def test_parse_reports_total_effort_only():
+    assert parse_reports(total_effort=True, momentum=False) == [TOTAL_EFFORT]
+
+
+def test_parse_reports_momentum_only():
+    assert parse_reports(total_effort=False, momentum=True) == [MOMENTUM]
+
+
+def test_parse_reports_neither_raises():
+    with pytest.raises(ValidationError, match="report"):
+        parse_reports(total_effort=False, momentum=False)
+
+
+def test_parse_reports_preserves_display_order():
+    # Order is fixed: Total Effort first, Momentum second, regardless of how arguments are spelled
+    result = parse_reports(momentum=True, total_effort=True)
+    assert result[0] is TOTAL_EFFORT
+    assert result[1] is MOMENTUM
