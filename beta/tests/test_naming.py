@@ -74,3 +74,21 @@ def test_build_filename_strips_client_with_custom_suffix():
         build_filename("  Beta  ", date(2026, 4, 1), suffix="Momentum")
         == "Beta April 2026 Momentum.pdf"
     )
+
+
+def test_build_filename_xlsx_extension():
+    assert (
+        build_filename("Acme Corp", date(2026, 4, 1), ext=".xlsx")
+        == "Acme Corp April 2026 Total Effort.xlsx"
+    )
+
+
+def test_build_filename_pdf_is_still_default():
+    assert build_filename("Acme Corp", date(2026, 4, 1)) == "Acme Corp April 2026 Total Effort.pdf"
+
+
+def test_build_filename_xlsx_with_custom_suffix():
+    assert (
+        build_filename("Beta Inc", date(2026, 4, 1), suffix="Total Effort", ext=".xlsx")
+        == "Beta Inc April 2026 Total Effort.xlsx"
+    )
