@@ -223,7 +223,13 @@ def _wait_for_any_visible(page: Page, selector: str, *, timeout_ms: int, step_ms
     return None
 
 
-def _open_results_dropdown_for(page: Page, item_text: str, *, timeout_ms: int = 5_000) -> None:
+def _open_results_dropdown_for(
+    page: Page,
+    item_text: str,
+    *,
+    timeout_ms: int = 5_000,
+    failure_exc: type = PdfExportFailed,
+) -> None:
     """Open the Results dropdown and wait for `item_text` to become visible."""
     selector = f"a:has-text('{item_text}')"
     if _first_visible(page, selector) is not None:
@@ -234,11 +240,11 @@ def _open_results_dropdown_for(page: Page, item_text: str, *, timeout_ms: int = 
         or _first_visible(page, "a:has-text('Results')")
     )
     if toggle is None:
-        raise PdfExportFailed("Results dropdown toggle not found on the page")
+        raise failure_exc("Results dropdown toggle not found on the page")
     toggle.click()
     visible_item = _wait_for_any_visible(page, selector, timeout_ms=timeout_ms)
     if visible_item is None:
-        raise PdfExportFailed(
+        raise failure_exc(
             f"Results dropdown did not show '{item_text}' within {timeout_ms // 1000}s"
         )
 
@@ -465,7 +471,7 @@ def download_excel_result(
     The report must already be in a ready state (PDF was just downloaded).
     Does NOT re-execute the report — it only re-opens the dropdown.
     """
-    _open_results_dropdown_for(page, "View Excel Result", timeout_ms=10_000)
+    _open_results_dropdown_for(page, "View Excel Result", timeout_ms=10_000, failure_exc=ExcelExportFailed)
 
     excel_item = _first_visible(page, "a:has-text('View Excel Result')")
     if excel_item is None:

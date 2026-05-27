@@ -204,7 +204,7 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
                                         )
                                     else:
                                         for flag in row.flags:
-                                            log(f"[{client}] {flag}", LogLevel.ERROR)
+                                            log(f"[{client}] {flag}", LogLevel.WARNING)
                                 elif client in excel_failures:
                                     row = BillingRow(
                                         client=client,

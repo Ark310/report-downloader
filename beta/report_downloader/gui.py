@@ -152,6 +152,7 @@ class ReportDownloaderApp:
         scroll.pack(side="right", fill="y")
         self.log_text.configure(yscrollcommand=scroll.set)
         self.log_text.tag_config("error", foreground="#a00")
+        self.log_text.tag_config("warning", foreground="#b07000")
         self._make_log_readonly()
         row += 1
 
@@ -264,7 +265,7 @@ class ReportDownloaderApp:
     def _poll_events(self) -> None:
         for ev in drain(self.events):
             if isinstance(ev, LogEvent):
-                self._append_log(ev.message, error=ev.level == LogLevel.ERROR)
+                self._append_log(ev.message, level=ev.level)
             elif isinstance(ev, ProgressEvent):
                 self.progress_bar.config(maximum=ev.total, value=ev.current)
                 if ev.report_total > 1:
@@ -305,11 +306,13 @@ class ReportDownloaderApp:
     def _clear_log(self) -> None:
         self.log_text.delete("1.0", "end")
 
-    def _append_log(self, msg: str, *, error: bool = False) -> None:
+    def _append_log(self, msg: str, *, level: LogLevel = LogLevel.INFO) -> None:
         stamp = datetime.now().strftime("%H:%M:%S")
         line = f"[{stamp}] {msg}\n"
-        if error:
+        if level == LogLevel.ERROR:
             self.log_text.insert("end", line, "error")
+        elif level == LogLevel.WARNING:
+            self.log_text.insert("end", line, "warning")
         else:
             self.log_text.insert("end", line)
         self.log_text.see("end")

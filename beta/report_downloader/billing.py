@@ -41,6 +41,7 @@ def extract_billing_data(excel_path: Path, client: str) -> BillingRow:
     Blank-location columns (after 'Client', with no header) that have non-zero
     totals are flagged for manual review.
     """
+    wb = None
     try:
         wb = openpyxl.load_workbook(excel_path, data_only=True)
 
@@ -152,6 +153,12 @@ def extract_billing_data(excel_path: Path, client: str) -> BillingRow:
             extraction_failed=True,
             failure_reason=str(exc),
         )
+    finally:
+        if wb is not None:
+            try:
+                wb.close()
+            except Exception:
+                pass
 
 
 def write_billing_csv(rows: list[BillingRow], output_dir: Path, start_date: date) -> Path:
