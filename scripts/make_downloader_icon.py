@@ -40,11 +40,26 @@ def _rgba(css_hex: str, alpha: int = 255) -> tuple[int, int, int, int]:
     return (int(value[0:2], 16), int(value[2:4], 16), int(value[4:6], 16), alpha)
 
 
+def _blend_over_white(css_hex: str, ratio: float) -> tuple[int, int, int, int]:
+    """Bake css_hex at `ratio` opacity over opaque white into an OPAQUE tuple.
+
+    ImageDraw does not alpha-composite what it draws onto what is already on
+    the canvas — it writes the pixel value as given. A genuinely translucent
+    fill (alpha < 255) therefore does not visually lighten the sheet beneath
+    it; it replaces those pixels with a partly-see-through hole, which on a
+    dark taskbar or dark-mode Explorer shows the desktop through the icon
+    instead of a pale line. Blending here and shipping alpha=255 avoids that.
+    """
+    r, g, b, _ = _rgba(css_hex)
+    blended = tuple(round(channel * ratio + 255 * (1 - ratio)) for channel in (r, g, b))
+    return (*blended, 255)
+
+
 # Contoso's palette, so the exe icon and the app header agree.
 SHEET = (255, 255, 255, 255)
-EDGE = _rgba(palette.BRAND)              # #51639e  brand
-ARROW = _rgba(palette.BRAND_DEEP)        # #3f4f82  brand deep
-LINES = _rgba(palette.BRAND, 128)        # brand at 50% over white
+EDGE = _rgba(palette.BRAND)                    # #51639e  brand
+ARROW = _rgba(palette.BRAND_DEEP)              # #3f4f82  brand deep
+LINES = _blend_over_white(palette.BRAND, 0.5)  # brand at 50% over white, baked opaque
 
 
 def draw_icon(size: int = CANVAS) -> Image.Image:
@@ -76,13 +91,14 @@ def draw_icon(size: int = CANVAS) -> Image.Image:
                   fill=LINES, width=rule_width)
 
     # The download arrow: the one element that must survive downsampling to
-    # 16px, so it is heavy and centred low on the sheet. A first pass at
-    # these proportions (shaft span 0.22, head 0.105) left the whole glyph
-    # under 4px tall once downsampled to 16px — a dark notch rather than a
-    # recognisable arrow. Widened here after inspecting the actual 16x16
-    # frame's pixels, until the shaft and head were separately visible.
+    # 16px, so it is heavy and centred low on the sheet. shaft_width and head
+    # were widened from an initial 0.075/0.105 after inspecting the actual
+    # 16x16 frame's pixels showed a glyph under 4px tall — a dark notch
+    # rather than a recognisable arrow. shaft_top stays at the original 0.56
+    # rather than moving higher: a higher shaft, combined with the widened
+    # stroke, bled dark ink into the second text rule's downsampled row.
     centre = size / 2
-    shaft_top = pad + (bottom - pad) * 0.46
+    shaft_top = pad + (bottom - pad) * 0.56
     shaft_bottom = bottom - (bottom - pad) * 0.22
     shaft_width = max(2, int(size * 0.10))
     draw.line([(centre, shaft_top), (centre, shaft_bottom)],

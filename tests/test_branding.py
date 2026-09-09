@@ -1,14 +1,26 @@
 """Branding: asset resolution must be deterministic, and must degrade to None."""
 from __future__ import annotations
 
+import importlib.util
 import re
 import tkinter as tk
+from pathlib import Path
 
 import pytest
 
 from report_downloader.branding import assets, palette
 
 HEX = re.compile(r"^#[0-9a-f]{6}$")
+
+
+def _load_icon_generator():
+    """scripts/ has no __init__.py, so the generator is loaded by file path
+    rather than imported as a package."""
+    path = Path(__file__).resolve().parent.parent / "scripts" / "make_downloader_icon.py"
+    spec = importlib.util.spec_from_file_location("make_downloader_icon", path)
+    module = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(module)
+    return module
 
 
 @pytest.fixture
@@ -112,6 +124,16 @@ def test_the_icon_carries_every_size_windows_asks_for():
     with Image.open(assets.icon_path()) as icon:
         sizes = {size for size in icon.info.get("sizes", ())}
     assert {(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)} <= sizes
+
+
+def test_the_icon_generator_colours_track_the_palette():
+    """Palette values live only in palette.py — the generator must derive its
+    drawing colours from BRAND/BRAND_DEEP rather than duplicating hex
+    literals, or the exe icon and the app header can silently drift apart
+    the next time someone 'simplifies' the derivation away."""
+    generator = _load_icon_generator()
+    assert generator.EDGE == generator._rgba(palette.BRAND)
+    assert generator.ARROW == generator._rgba(palette.BRAND_DEEP)
 
 
 def test_apply_theme_selects_clam_and_defines_named_label_styles(root):
