@@ -2,12 +2,24 @@
 from __future__ import annotations
 
 import re
+import tkinter as tk
 
 import pytest
 
 from report_downloader.branding import assets, palette
 
 HEX = re.compile(r"^#[0-9a-f]{6}$")
+
+
+@pytest.fixture
+def root():
+    try:
+        window = tk.Tk()
+    except tk.TclError:
+        pytest.skip("no display available")
+    window.withdraw()
+    yield window
+    window.destroy()
 
 
 def test_logo_path_is_none_when_the_folder_is_empty(tmp_path, monkeypatch):
@@ -72,3 +84,27 @@ def test_the_header_is_light_so_the_dark_ink_logo_reads():
 def test_the_spacing_scale_is_built_from_one_unit():
     assert (palette.TIGHT, palette.SNUG, palette.ROOMY, palette.LOOSE) == (
         palette.UNIT, palette.UNIT * 2, palette.UNIT * 3, palette.UNIT * 4)
+
+
+@pytest.mark.parametrize("size_px", [palette.BODY_PX, palette.TITLE_PX])
+def test_font_returns_a_negative_size(size_px):
+    """Tk reads a NEGATIVE font size as pixels and a positive one as points.
+    If font() ever returned the size unchanged, the whole px type scale
+    would silently start meaning points instead of pixels, with no error —
+    just a window whose text is rendered at the wrong scale."""
+    _family, size, _weight = palette.font(size_px)
+    assert size < 0
+
+
+def test_apply_theme_selects_clam_and_defines_named_label_styles(root):
+    """Tasks 7 and 8 draw their confirmation lines by setting Ok.TLabel /
+    Error.TLabel / Muted.TLabel rather than a literal hex colour, which the
+    palette constraint forbids. Querying the style back out of ttk.Style
+    (not re-reading the palette module) confirms apply_theme actually wired
+    the constants into Tk, and that the base theme is clam rather than the
+    OS-drawn 'vista' theme that ignores configure() colours on Windows."""
+    style = palette.apply_theme(root)
+    assert style.theme_use() == "clam"
+    assert style.lookup("Ok.TLabel", "foreground") == palette.OK
+    assert style.lookup("Error.TLabel", "foreground") == palette.ERROR
+    assert style.lookup("Muted.TLabel", "foreground") == palette.MUTED
