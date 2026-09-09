@@ -96,6 +96,24 @@ def test_font_returns_a_negative_size(size_px):
     assert size < 0
 
 
+def test_the_generated_icon_is_committed_and_found():
+    """assets.icon_path() must find the real icon from source, not just
+    tolerate its absence."""
+    found = assets.icon_path()
+    assert found is not None and found.name == assets.ICON_NAME
+
+
+def test_the_icon_carries_every_size_windows_asks_for():
+    """Windows picks a size per context — 16px in the title bar, 32px in the
+    taskbar, 256px in Explorer. A single-size icon gets OS-scaled, which looks
+    roughest at the small end where it is seen most."""
+    from PIL import Image
+
+    with Image.open(assets.icon_path()) as icon:
+        sizes = {size for size in icon.info.get("sizes", ())}
+    assert {(16, 16), (32, 32), (48, 48), (64, 64), (128, 128), (256, 256)} <= sizes
+
+
 def test_apply_theme_selects_clam_and_defines_named_label_styles(root):
     """Tasks 7 and 8 draw their confirmation lines by setting Ok.TLabel /
     Error.TLabel / Muted.TLabel rather than a literal hex colour, which the
