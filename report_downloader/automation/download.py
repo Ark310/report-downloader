@@ -33,6 +33,10 @@ class PdfExportFailed(Exception):
     pass
 
 
+class ExcelExportFailed(Exception):
+    pass
+
+
 _PROGRESS_SELECTORS = ".progress, .progress-bar, [role='progressbar']"
 
 
@@ -219,10 +223,16 @@ def _wait_for_any_visible(page: Page, selector: str, *, timeout_ms: int, step_ms
     return None
 
 
-def _open_results_dropdown(page: Page, *, timeout_ms: int = 5_000) -> None:
-    """Click the Results dropdown if it's not already showing menu items."""
-    # If a PDF item is already visible, the menu is open.
-    if _first_visible(page, "a:has-text('View PDF Result')") is not None:
+def _open_results_dropdown_for(
+    page: Page,
+    item_text: str,
+    *,
+    timeout_ms: int = 5_000,
+    failure_exc: type = PdfExportFailed,
+) -> None:
+    """Open the Results dropdown and wait for `item_text` to become visible."""
+    selector = f"a:has-text('{item_text}')"
+    if _first_visible(page, selector) is not None:
         return
     toggle = (
         _first_visible(page, "a.dropdown-toggle:has-text('Results')")
@@ -230,16 +240,12 @@ def _open_results_dropdown(page: Page, *, timeout_ms: int = 5_000) -> None:
         or _first_visible(page, "a:has-text('Results')")
     )
     if toggle is None:
-        raise PdfExportFailed("Results dropdown toggle not found on the page")
+        raise failure_exc("Results dropdown toggle not found on the page")
     toggle.click()
-    visible_item = _wait_for_any_visible(
-        page,
-        "a:has-text('View PDF Result')",
-        timeout_ms=timeout_ms,
-    )
+    visible_item = _wait_for_any_visible(page, selector, timeout_ms=timeout_ms)
     if visible_item is None:
-        raise PdfExportFailed(
-            f"Results dropdown did not show 'View PDF Result' within {timeout_ms // 1000}s"
+        raise failure_exc(
+            f"Results dropdown did not show '{item_text}' within {timeout_ms // 1000}s"
         )
 
 
@@ -255,6 +261,18 @@ def _pick_pdf_download(captured: list):
         except Exception:
             suggested = ""
         if suggested.endswith(".pdf"):
+            return d
+    return captured[0]
+
+
+def _pick_xlsx_download(captured: list):
+    """From captured downloads, prefer .xlsx or .xls; fall back to first."""
+    for d in captured:
+        try:
+            suggested = (d.suggested_filename or "").lower()
+        except Exception:
+            suggested = ""
+        if suggested.endswith(".xlsx") or suggested.endswith(".xls"):
             return d
     return captured[0]
 
@@ -313,7 +331,7 @@ def run_report_and_download(
         ) from e
 
     # Open the Results dropdown (idempotent — skips if already open).
-    _open_results_dropdown(page, timeout_ms=10_000)
+    _open_results_dropdown_for(page, "View PDF Result", timeout_ms=10_000)
 
     pdf_item = _first_visible(page, "a:has-text('View PDF Result')")
     if pdf_item is None:
@@ -427,6 +445,122 @@ def run_report_and_download(
     finally:
         # Detach the listeners we installed so they don't accumulate across
         # consecutive client iterations and fire into dead lists.
+        try:
+            context.remove_listener("page", _on_new_page)
+        except Exception:
+            pass
+        for p in list(context.pages):
+            try:
+                p.remove_listener("download", _on_download)
+            except Exception:
+                pass
+
+
+def download_excel_result(
+    page: Page,
+    *,
+    client: str,
+    start_date: date,
+    output_dir: Path,
+    filename_suffix: str,
+    download_timeout_ms: int = 180_000,
+    extra_settle_ms: int = 2_000,
+) -> Path:
+    """Open the Results dropdown on an already-executed report and download the Excel export.
+
+    The report must already be in a ready state (PDF was just downloaded).
+    Does NOT re-execute the report — it only re-opens the dropdown.
+    """
+    _open_results_dropdown_for(page, "View Excel Result", timeout_ms=10_000, failure_exc=ExcelExportFailed)
+
+    excel_item = _first_visible(page, "a:has-text('View Excel Result')")
+    if excel_item is None:
+        raise ExcelExportFailed("'View Excel Result' option not visible in Results dropdown")
+
+    context = page.context
+    captured: list = []
+    new_pages: list = []
+
+    def _on_download(dl):
+        captured.append(dl)
+
+    def _hook_page(p):
+        try:
+            p.on("download", _on_download)
+        except Exception:
+            pass
+
+    def _on_new_page(p):
+        new_pages.append(p)
+        _hook_page(p)
+
+    for existing in context.pages:
+        _hook_page(existing)
+    context.on("page", _on_new_page)
+
+    try:
+        try:
+            excel_item.click()
+        except Exception as e:
+            raise ExcelExportFailed(f"Click on 'View Excel Result' failed: {e}") from None
+
+        elapsed = 0
+        step_ms = 500
+        while elapsed < download_timeout_ms and not captured:
+            try:
+                page.wait_for_timeout(step_ms)
+            except Exception:
+                break
+            elapsed += step_ms
+
+        if not captured:
+            raise ExcelExportFailed(
+                f"Excel download did not start within {download_timeout_ms // 1000}s."
+            )
+
+        try:
+            page.wait_for_timeout(extra_settle_ms)
+        except Exception:
+            pass
+
+        downloaded = _pick_xlsx_download(captured)
+        target_name = build_filename(client, start_date, suffix=filename_suffix, ext=".xlsx")
+        target_path = resolve_unique_path(output_dir / target_name)
+
+        try:
+            downloaded.save_as(target_path)
+        except Exception as e:
+            raise ExcelExportFailed(f"save_as failed for {target_path.name}: {e}") from None
+
+        try:
+            actual = downloaded.path()
+            if actual is None or not Path(str(actual)).exists():
+                raise ExcelExportFailed(
+                    f"Playwright reports download.path() missing for {target_name}"
+                )
+        except Exception as e:
+            if not (target_path.exists() and target_path.stat().st_size > 0):
+                raise ExcelExportFailed(
+                    f"Download did not complete cleanly for {target_name}: {e}"
+                ) from None
+
+        if not target_path.exists():
+            raise ExcelExportFailed(f"Saved Excel missing at {target_path}")
+        if target_path.stat().st_size == 0:
+            try:
+                target_path.unlink()
+            except Exception:
+                pass
+            raise ExcelExportFailed(f"Saved Excel is empty (0 bytes) at {target_path.name}")
+
+        for p in new_pages:
+            try:
+                p.close()
+            except Exception:
+                pass
+
+        return target_path
+    finally:
         try:
             context.remove_listener("page", _on_new_page)
         except Exception:

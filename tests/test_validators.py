@@ -10,7 +10,6 @@ from report_downloader.validators import (
     parse_reports,
     validate_dates,
     validate_inputs,
-    validate_output_folder,
     validate_url,
 )
 
@@ -56,28 +55,17 @@ def test_validate_dates_rejects_end_before_start():
 
 
 def test_validate_output_folder_accepts_writable(tmp_path: Path):
-    validate_output_folder(str(tmp_path))
+    from report_downloader.validators import validate_output_folder
+    validate_output_folder(str(tmp_path), "Test folder")
 
 
 def test_validate_output_folder_rejects_missing(tmp_path: Path):
-    with pytest.raises(ValidationError, match="folder"):
-        validate_output_folder(str(tmp_path / "nope"))
+    from report_downloader.validators import validate_output_folder
+    with pytest.raises(ValidationError, match="Test folder"):
+        validate_output_folder(str(tmp_path / "nope"), "Test folder")
 
 
-def test_validate_inputs_aggregates_first_error():
-    with pytest.raises(ValidationError, match="URL"):
-        validate_inputs(
-            url="",
-            username="alice",
-            password="x",
-            clients_raw="Acme",
-            start_date=date(2026, 4, 1),
-            end_date=date(2026, 4, 30),
-            output_folder=str(Path.home()),
-        )
-
-
-def test_validate_inputs_happy_path(tmp_path: Path):
+def test_validate_inputs_happy_path_both_reports(tmp_path: Path):
     clients = validate_inputs(
         url="http://x/",
         username="alice",
@@ -85,9 +73,105 @@ def test_validate_inputs_happy_path(tmp_path: Path):
         clients_raw="Acme, Beta",
         start_date=date(2026, 4, 1),
         end_date=date(2026, 4, 30),
-        output_folder=str(tmp_path),
+        output_folder_effort_pdf=str(tmp_path),
+        output_folder_effort_excel=str(tmp_path),
+        output_folder_momentum=str(tmp_path),
+        output_folder_billing=str(tmp_path),
+        total_effort=True,
+        momentum=True,
     )
     assert clients == ["Acme", "Beta"]
+
+
+def test_validate_inputs_effort_pdf_required_when_effort_checked(tmp_path: Path):
+    with pytest.raises(ValidationError, match="Total Effort PDF"):
+        validate_inputs(
+            url="http://x/", username="alice", password="x", clients_raw="Acme",
+            start_date=date(2026, 4, 1), end_date=date(2026, 4, 30),
+            output_folder_effort_pdf="",
+            output_folder_effort_excel=str(tmp_path),
+            output_folder_momentum=str(tmp_path),
+            output_folder_billing=str(tmp_path),
+            total_effort=True, momentum=False,
+        )
+
+
+def test_validate_inputs_effort_excel_required_when_effort_checked(tmp_path: Path):
+    with pytest.raises(ValidationError, match="Total Effort Excel"):
+        validate_inputs(
+            url="http://x/", username="alice", password="x", clients_raw="Acme",
+            start_date=date(2026, 4, 1), end_date=date(2026, 4, 30),
+            output_folder_effort_pdf=str(tmp_path),
+            output_folder_effort_excel="",
+            output_folder_momentum=str(tmp_path),
+            output_folder_billing=str(tmp_path),
+            total_effort=True, momentum=False,
+        )
+
+
+def test_validate_inputs_billing_required_when_effort_checked(tmp_path: Path):
+    with pytest.raises(ValidationError, match="Billing"):
+        validate_inputs(
+            url="http://x/", username="alice", password="x", clients_raw="Acme",
+            start_date=date(2026, 4, 1), end_date=date(2026, 4, 30),
+            output_folder_effort_pdf=str(tmp_path),
+            output_folder_effort_excel=str(tmp_path),
+            output_folder_momentum=str(tmp_path),
+            output_folder_billing="",
+            total_effort=True, momentum=False,
+        )
+
+
+def test_validate_inputs_momentum_required_when_momentum_checked(tmp_path: Path):
+    with pytest.raises(ValidationError, match="Momentum"):
+        validate_inputs(
+            url="http://x/", username="alice", password="x", clients_raw="Acme",
+            start_date=date(2026, 4, 1), end_date=date(2026, 4, 30),
+            output_folder_effort_pdf=str(tmp_path),
+            output_folder_effort_excel=str(tmp_path),
+            output_folder_momentum="",
+            output_folder_billing=str(tmp_path),
+            total_effort=False, momentum=True,
+        )
+
+
+def test_validate_inputs_effort_folders_not_required_when_only_momentum(tmp_path: Path):
+    clients = validate_inputs(
+        url="http://x/", username="alice", password="x", clients_raw="Acme",
+        start_date=date(2026, 4, 1), end_date=date(2026, 4, 30),
+        output_folder_effort_pdf="",
+        output_folder_effort_excel="",
+        output_folder_momentum=str(tmp_path),
+        output_folder_billing="",
+        total_effort=False, momentum=True,
+    )
+    assert clients == ["Acme"]
+
+
+def test_validate_inputs_momentum_not_required_when_only_effort(tmp_path: Path):
+    clients = validate_inputs(
+        url="http://x/", username="alice", password="x", clients_raw="Acme",
+        start_date=date(2026, 4, 1), end_date=date(2026, 4, 30),
+        output_folder_effort_pdf=str(tmp_path),
+        output_folder_effort_excel=str(tmp_path),
+        output_folder_momentum="",
+        output_folder_billing=str(tmp_path),
+        total_effort=True, momentum=False,
+    )
+    assert clients == ["Acme"]
+
+
+def test_validate_inputs_url_error_raised_first(tmp_path: Path):
+    with pytest.raises(ValidationError, match="URL"):
+        validate_inputs(
+            url="", username="alice", password="x", clients_raw="Acme",
+            start_date=date(2026, 4, 1), end_date=date(2026, 4, 30),
+            output_folder_effort_pdf=str(tmp_path),
+            output_folder_effort_excel=str(tmp_path),
+            output_folder_momentum=str(tmp_path),
+            output_folder_billing=str(tmp_path),
+            total_effort=True, momentum=True,
+        )
 
 
 def test_parse_reports_both_checked():

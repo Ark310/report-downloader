@@ -9,6 +9,7 @@ from typing import List, Tuple
 
 class LogLevel(str, Enum):
     INFO = "info"
+    WARNING = "warning"
     ERROR = "error"
 
 

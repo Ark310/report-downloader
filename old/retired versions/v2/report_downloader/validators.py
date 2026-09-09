@@ -8,6 +8,8 @@ from urllib.parse import urlparse
 
 
 class ValidationError(Exception):
+    """Raised when a GUI input fails validation. .message is shown inline."""
+
     def __init__(self, field: str, message: str) -> None:
         super().__init__(message)
         self.field = field
@@ -35,13 +37,13 @@ def validate_dates(start: date, end: date) -> None:
         raise ValidationError("dates", "Start date must be on or before end date")
 
 
-def validate_output_folder(folder: str, label: str = "Output folder") -> None:
+def validate_output_folder(folder: str) -> None:
     if not folder.strip():
-        raise ValidationError("output_folder", f"{label} is required")
+        raise ValidationError("output_folder", "Output folder is required")
     if not os.path.isdir(folder):
-        raise ValidationError("output_folder", f"{label} does not exist")
+        raise ValidationError("output_folder", "Output folder does not exist")
     if not os.access(folder, os.W_OK):
-        raise ValidationError("output_folder", f"{label} is not writable")
+        raise ValidationError("output_folder", "Output folder is not writable")
 
 
 def validate_inputs(
@@ -52,12 +54,7 @@ def validate_inputs(
     clients_raw: str,
     start_date: date,
     end_date: date,
-    output_folder_effort_pdf: str,
-    output_folder_effort_excel: str,
-    output_folder_momentum: str,
-    output_folder_billing: str,
-    total_effort: bool,
-    momentum: bool,
+    output_folder: str,
 ) -> List[str]:
     validate_url(url)
     if not username.strip():
@@ -66,16 +63,16 @@ def validate_inputs(
         raise ValidationError("password", "Password is required")
     clients = parse_clients(clients_raw)
     validate_dates(start_date, end_date)
-    if total_effort:
-        validate_output_folder(output_folder_effort_pdf, "Total Effort PDF folder")
-        validate_output_folder(output_folder_effort_excel, "Total Effort Excel folder")
-        validate_output_folder(output_folder_billing, "Billing output folder")
-    if momentum:
-        validate_output_folder(output_folder_momentum, "Momentum folder")
+    validate_output_folder(output_folder)
     return clients
 
 
 def parse_reports(*, total_effort: bool, momentum: bool) -> List["ReportDefinition"]:
+    """Translate the GUI's two checkbox booleans into an ordered list of reports.
+
+    Order is fixed (Total Effort first, Momentum second) regardless of argument
+    spelling. Raises ValidationError if neither is checked.
+    """
     from report_downloader.reports import MOMENTUM, TOTAL_EFFORT
 
     out: List["ReportDefinition"] = []

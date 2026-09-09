@@ -33,16 +33,3 @@ def test_report_definition_is_frozen():
 
 def test_report_definition_unique_by_value():
     assert TOTAL_EFFORT != MOMENTUM
-
-
-def test_total_effort_has_download_excel_true():
-    assert TOTAL_EFFORT.download_excel is True
-
-
-def test_momentum_has_download_excel_false():
-    assert MOMENTUM.download_excel is False
-
-
-def test_download_excel_defaults_to_false():
-    rd = ReportDefinition(link_text="X", filename_suffix="X", date_filter_indices=(1,))
-    assert rd.download_excel is False

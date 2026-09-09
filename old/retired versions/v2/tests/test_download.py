@@ -1,7 +1,7 @@
 """Tests for the pure pieces of download.py that don't need a live browser."""
 from dataclasses import dataclass
 
-from report_downloader.automation.download import _pick_pdf_download, _pick_xlsx_download
+from report_downloader.automation.download import _pick_pdf_download
 
 
 @dataclass
@@ -43,24 +43,3 @@ def test_pick_pdf_picks_pdf_among_many():
     c = FakeDownload(suggested_filename="real.pdf")
     d = FakeDownload(suggested_filename="d.html")
     assert _pick_pdf_download([a, b, c, d]) is c
-
-
-def test_pick_xlsx_prefers_xlsx_extension():
-    class FakeDl:
-        def __init__(self, name): self.suggested_filename = name
-    captured = [FakeDl("report.pdf"), FakeDl("report.xlsx")]
-    assert _pick_xlsx_download(captured).suggested_filename == "report.xlsx"
-
-
-def test_pick_xlsx_falls_back_to_first_when_no_xlsx():
-    class FakeDl:
-        def __init__(self, name): self.suggested_filename = name
-    captured = [FakeDl("report.pdf"), FakeDl("report.csv")]
-    assert _pick_xlsx_download(captured).suggested_filename == "report.pdf"
-
-
-def test_pick_xlsx_accepts_xls_extension():
-    class FakeDl:
-        def __init__(self, name): self.suggested_filename = name
-    captured = [FakeDl("report.pdf"), FakeDl("report.xls")]
-    assert _pick_xlsx_download(captured).suggested_filename == "report.xls"

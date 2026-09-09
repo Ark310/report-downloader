@@ -1,4 +1,4 @@
-"""Persistent config — URL, username, DPAPI-encrypted password, four output folders."""
+"""Persistent config — URL, username, DPAPI-encrypted password, last output folder."""
 from __future__ import annotations
 
 import base64
@@ -15,11 +15,8 @@ class Config:
     url: str = ""
     username: str = ""
     password: str = ""
+    last_output_folder: str = ""
     remember: bool = False
-    output_folder_effort_pdf: str = ""
-    output_folder_effort_excel: str = ""
-    output_folder_momentum: str = ""
-    output_folder_billing: str = ""
 
 
 def default_config_path() -> Path:
@@ -45,16 +42,22 @@ def _decrypt(ciphertext_b64: str) -> str:
 def save(cfg: Config, path: Path | None = None) -> None:
     path = path or default_config_path()
     path.parent.mkdir(parents=True, exist_ok=True)
-    payload = {
-        "url": cfg.url,
-        "username": cfg.username if cfg.remember else "",
-        "password_encrypted": _encrypt(cfg.password) if cfg.remember else "",
-        "remember": cfg.remember,
-        "output_folder_effort_pdf": cfg.output_folder_effort_pdf,
-        "output_folder_effort_excel": cfg.output_folder_effort_excel,
-        "output_folder_momentum": cfg.output_folder_momentum,
-        "output_folder_billing": cfg.output_folder_billing,
-    }
+    if cfg.remember:
+        payload = {
+            "url": cfg.url,
+            "username": cfg.username,
+            "password_encrypted": _encrypt(cfg.password),
+            "last_output_folder": cfg.last_output_folder,
+            "remember": True,
+        }
+    else:
+        payload = {
+            "url": cfg.url,
+            "username": "",
+            "password_encrypted": "",
+            "last_output_folder": cfg.last_output_folder,
+            "remember": False,
+        }
     path.write_text(json.dumps(payload, indent=2), encoding="utf-8")
 
 
@@ -74,9 +77,6 @@ def load(path: Path | None = None) -> Config:
         url=raw.get("url", ""),
         username=raw.get("username", ""),
         password=password,
+        last_output_folder=raw.get("last_output_folder", ""),
         remember=bool(raw.get("remember", False)),
-        output_folder_effort_pdf=raw.get("output_folder_effort_pdf", ""),
-        output_folder_effort_excel=raw.get("output_folder_effort_excel", ""),
-        output_folder_momentum=raw.get("output_folder_momentum", ""),
-        output_folder_billing=raw.get("output_folder_billing", ""),
     )

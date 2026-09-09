@@ -55,23 +55,6 @@ class PlaywrightAutomation:
             filename_suffix=filename_suffix,
         )
 
-    def download_excel(
-        self,
-        page,
-        *,
-        client: str,
-        start_date: date,
-        output_dir: Path,
-        filename_suffix: str,
-    ) -> Path:
-        return download.download_excel_result(
-            page,
-            client=client,
-            start_date=start_date,
-            output_dir=output_dir,
-            filename_suffix=filename_suffix,
-        )
-
     def disconnect(self, page) -> bool:
         return browser.disconnect(page)
 

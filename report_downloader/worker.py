@@ -6,8 +6,9 @@ import threading
 from dataclasses import dataclass
 from datetime import date
 from pathlib import Path
-from typing import TYPE_CHECKING, List, Protocol
+from typing import TYPE_CHECKING, Dict, List, Protocol
 
+from report_downloader.billing import BillingRow, extract_billing_data, write_billing_csv
 from report_downloader.events import (
     LogEvent,
     LogLevel,
@@ -29,7 +30,10 @@ class JobSpec:
     reports: List["ReportDefinition"]
     start_date: date
     end_date: date
-    output_dir: Path
+    output_dir_effort_pdf: Path
+    output_dir_effort_excel: Path
+    output_dir_momentum: Path
+    output_dir_billing: Path
     headless: bool
 
 
@@ -43,13 +47,10 @@ class Automation(Protocol):
     def set_client(self, page, client: str) -> None: ...
     def set_dates(self, page, start: date, end: date, indices: tuple[int, ...]) -> None: ...
     def run_and_download(
-        self,
-        page,
-        *,
-        client: str,
-        start_date: date,
-        output_dir: Path,
-        filename_suffix: str,
+        self, page, *, client: str, start_date: date, output_dir: Path, filename_suffix: str,
+    ) -> Path: ...
+    def download_excel(
+        self, page, *, client: str, start_date: date, output_dir: Path, filename_suffix: str,
     ) -> Path: ...
     def disconnect(self, page) -> bool: ...
     def close_page(self, page) -> None: ...
@@ -61,7 +62,6 @@ def _check_stop(stop_flag: threading.Event) -> None:
 
 
 def _redact(msg: str, secret: str) -> str:
-    """Replace every occurrence of `secret` in `msg` with ***. Safe when secret is empty."""
     if not secret:
         return msg
     return msg.replace(secret, "***")
@@ -69,8 +69,10 @@ def _redact(msg: str, secret: str) -> str:
 
 def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event) -> None:
     """Run a full job. Emits LogEvent / ProgressEvent / SummaryEvent into `events`."""
-    successes: List[tuple[str, str]] = []   # (filename_suffix, client)
-    failures: List[tuple[str, str, str]] = []  # (filename_suffix, client, reason)
+    from report_downloader.reports import TOTAL_EFFORT
+
+    successes: List[tuple[str, str]] = []
+    failures: List[tuple[str, str, str]] = []
 
     def log(msg: str, level: LogLevel = LogLevel.INFO) -> None:
         events.put(LogEvent(level=level, message=_redact(msg, spec.password)))
@@ -102,6 +104,9 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
                         _check_stop(stop_flag)
                         log(f"▶ Report {r_idx} of {total_reports}: {report.filename_suffix}")
 
+                        excel_paths: Dict[str, Path] = {}
+                        excel_failures: Dict[str, str] = {}
+
                         try:
                             report_page = auto.open_report(context, page, report.link_text)
                         except Exception as e:  # noqa: BLE001
@@ -110,19 +115,18 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
                                 LogLevel.ERROR,
                             )
                             for client in spec.clients:
-                                failures.append((
-                                    report.filename_suffix,
-                                    client,
-                                    f"report not opened: {e}",
-                                ))
+                                failures.append((report.filename_suffix, client, f"report not opened: {e}"))
                             continue
 
-                        log(
-                            f"Waiting for the initial auto-execution of "
-                            f"{report.link_text!r} to finish..."
-                        )
+                        log(f"Waiting for the initial auto-execution of {report.link_text!r} to finish...")
                         auto.wait_for_ready(report_page)
                         log("Report is ready.")
+
+                        pdf_dir = (
+                            spec.output_dir_effort_pdf
+                            if report is TOTAL_EFFORT
+                            else spec.output_dir_momentum
+                        )
 
                         for c_idx, client in enumerate(spec.clients, 1):
                             _check_stop(stop_flag)
@@ -138,42 +142,99 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
                             try:
                                 auto.set_client(report_page, client)
                                 auto.set_dates(
-                                    report_page,
-                                    spec.start_date,
-                                    spec.end_date,
+                                    report_page, spec.start_date, spec.end_date,
                                     report.date_filter_indices,
                                 )
-
-                                log(
-                                    f"[{c_idx}/{total_clients}] {client} "
-                                    f"({report.filename_suffix}) — Execute pressed."
-                                )
+                                log(f"[{c_idx}/{total_clients}] {client} ({report.filename_suffix}) — Execute pressed.")
                                 saved = auto.run_and_download(
                                     report_page,
                                     client=client,
                                     start_date=spec.start_date,
-                                    output_dir=spec.output_dir,
+                                    output_dir=pdf_dir,
                                     filename_suffix=report.filename_suffix,
                                 )
-                                log(
-                                    f"[{c_idx}/{total_clients}] {client} "
-                                    f"({report.filename_suffix}) — saved: {saved.name}"
-                                )
+                                log(f"[{c_idx}/{total_clients}] {client} ({report.filename_suffix}) — saved: {saved.name}")
                                 successes.append((report.filename_suffix, client))
+
+                                if report.download_excel:
+                                    try:
+                                        xl_path = auto.download_excel(
+                                            report_page,
+                                            client=client,
+                                            start_date=spec.start_date,
+                                            output_dir=spec.output_dir_effort_excel,
+                                            filename_suffix=report.filename_suffix,
+                                        )
+                                        log(f"[{c_idx}/{total_clients}] {client} — Excel saved: {xl_path.name}")
+                                        excel_paths[client] = xl_path
+                                    except StopRequested:
+                                        raise
+                                    except Exception as xl_err:  # noqa: BLE001
+                                        msg = _redact(str(xl_err), spec.password)
+                                        log(
+                                            f"[{c_idx}/{total_clients}] {client} — Excel FAILED: {msg}",
+                                            LogLevel.ERROR,
+                                        )
+                                        excel_failures[client] = msg
+
                             except StopRequested:
                                 raise
                             except Exception as e:  # noqa: BLE001
                                 log(
-                                    f"[{c_idx}/{total_clients}] {client} "
-                                    f"({report.filename_suffix}) — FAILED: {e}",
+                                    f"[{c_idx}/{total_clients}] {client} ({report.filename_suffix}) — FAILED: {_redact(str(e), spec.password)}",
                                     LogLevel.ERROR,
                                 )
                                 failures.append((
-                                    report.filename_suffix,
-                                    client,
+                                    report.filename_suffix, client,
                                     _redact(str(e), spec.password),
                                 ))
                                 continue
+
+                        # After the client loop: generate billing CSV for Total Effort
+                        if report.download_excel:
+                            log("Extracting billing data from Excel files...")
+                            billing_rows: List[BillingRow] = []
+                            for client in spec.clients:
+                                if client in excel_paths:
+                                    row = extract_billing_data(excel_paths[client], client)
+                                    if row.extraction_failed:
+                                        log(
+                                            f"Billing extraction FAILED for {client}: {row.failure_reason}",
+                                            LogLevel.ERROR,
+                                        )
+                                    else:
+                                        for flag in row.flags:
+                                            log(f"[{client}] {flag}", LogLevel.WARNING)
+                                elif client in excel_failures:
+                                    row = BillingRow(
+                                        client=client,
+                                        extraction_failed=True,
+                                        failure_reason=f"Excel download failed: {excel_failures[client]}",
+                                    )
+                                    log(f"[{client}] Excel download failed — billing row left blank.", LogLevel.ERROR)
+                                else:
+                                    reason = next(
+                                        (r for s, c, r in failures if c == client and s == report.filename_suffix),
+                                        "PDF download failed — Excel not attempted",
+                                    )
+                                    row = BillingRow(
+                                        client=client,
+                                        extraction_failed=True,
+                                        failure_reason=reason,
+                                    )
+                                    log(f"[{client}] PDF download failed — billing row left blank.", LogLevel.ERROR)
+                                billing_rows.append(row)
+
+                            try:
+                                billing_path = write_billing_csv(
+                                    billing_rows, spec.output_dir_billing, spec.start_date
+                                )
+                                log(f"Billing CSV saved: {billing_path.name}")
+                            except Exception as csv_err:  # noqa: BLE001
+                                log(
+                                    f"Billing CSV write FAILED: {_redact(str(csv_err), spec.password)}",
+                                    LogLevel.ERROR,
+                                )
 
                         if r_idx < total_reports:
                             log(f"Report {r_idx} done. Closing tab and moving to next report.")
@@ -193,16 +254,12 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
                                 log("Disconnected cleanly.")
                             else:
                                 log(
-                                    "WARNING: Disconnect button not found. "
-                                    "If the browser window is still open, please click "
-                                    "'Disconnect' manually before closing.",
+                                    "WARNING: Disconnect button not found. Please click 'Disconnect' manually.",
                                     LogLevel.ERROR,
                                 )
                         except Exception as e:  # noqa: BLE001
                             log(
-                                f"WARNING: Disconnect attempt raised: {e}. "
-                                "If the browser window is still open, please click "
-                                "'Disconnect' manually before closing.",
+                                f"WARNING: Disconnect attempt raised: {e}. Please click 'Disconnect' manually.",
                                 LogLevel.ERROR,
                             )
         except Exception as e:  # noqa: BLE001
@@ -227,11 +284,8 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
         chunks = []
         for r in spec.reports:
             entry = per_report[r.filename_suffix]
-            chunk = (
-                f"{r.filename_suffix}: {len(entry['ok'])} succeeded, "
-                f"{len(entry['fail'])} failed"
-            )
-            if entry['fail']:
+            chunk = f"{r.filename_suffix}: {len(entry['ok'])} succeeded, {len(entry['fail'])} failed"
+            if entry["fail"]:
                 chunk += f" ({', '.join(entry['fail'])})"
             chunks.append(chunk)
         log("Done. " + " | ".join(chunks) + ".")

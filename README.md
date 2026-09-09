@@ -1,8 +1,8 @@
 # Report Downloader
 
-Automates the monthly *Client Time Dashboard V5* ("Total Effort") and *Client Momentum Dashboard V4* ("Momentum") PDF exports from `reports.contoso.example` for one or many client organizations, with a checkbox to pick either or both.
+Automates the monthly *Client Time Dashboard V5* ("Total Effort") and *Client Momentum Dashboard V4* ("Momentum") exports from `reports.contoso.example` for one or many client organizations, with a checkbox to pick either or both. Total Effort downloads both a PDF and an Excel file per client; Momentum downloads a PDF only. After the client loop, a Litware billing CSV is generated from the Total Effort Excel files.
 
-Windows desktop app. Single-window GUI, browser automation in a background thread, downloads land in a folder you pick.
+Windows desktop app. Single-window GUI, browser automation in a background thread, downloads land in the save locations you pick.
 
 ## Running from source
 
@@ -25,7 +25,13 @@ python -m report_downloader.main
 
    Both are ticked by default. When both are ticked, the script runs the Total Effort report for every client first, then the Momentum report for every client.
 5. **Start date / End date** — calendar pickers. Default is the first/last day of the previous month.
-6. **Output folder** — Browse and pick where PDFs should land.
+6. **Save locations** — four labelled folder pickers:
+   - **Total Effort PDF** — where Total Effort PDFs land
+   - **Total Effort Excel** — where Total Effort Excel files land
+   - **Momentum** — where Momentum PDFs land
+   - **Billing output** — where the monthly `Litware Billing {Month} {Year}.csv` lands
+
+   Only the locations needed by your ticked reports are validated: ticking **Total Effort** requires the PDF, Excel and Billing folders; ticking **Momentum** requires only the Momentum folder.
 7. **Show browser window** — leave checked the first few runs to watch what's happening; uncheck once you trust it.
 8. Click **Start**.
 
@@ -37,11 +43,16 @@ Each PDF is saved as `<Client> <Month> <Year> <Suffix>.pdf`. The suffix depends 
 - Total Effort: `<Client> <Month> <Year> Total Effort.pdf`
 - Momentum: `<Client> <Month> <Year> Momentum.pdf`
 
+Total Effort also saves an Excel file per client, using the same naming scheme with an `.xlsx` extension: `<Client> <Month> <Year> Total Effort.xlsx`.
+
 Example for April 2026 / client "Fabrikam" with both reports selected:
 - `Fabrikam April 2026 Total Effort.pdf`
+- `Fabrikam April 2026 Total Effort.xlsx`
 - `Fabrikam April 2026 Momentum.pdf`
 
 Illegal Windows filename characters in the client name are replaced with `-`. If a file with the same name already exists, a numeric suffix is added (e.g. ` (2)`, ` (3)`).
+
+The billing CSV is saved as `Litware Billing {Month} {Year}.csv` (e.g. `Litware Billing April 2026.csv`), one row per client, with the same numeric-suffix collision handling.
 
 ## What the script does behind the scenes
 
@@ -59,8 +70,10 @@ For each run:
       - Clicks Execute → waits for the report to actually start, then to finish
       - Opens the Results dropdown → clicks "View PDF Result" → captures the download
       - Saves the PDF with the proper filename; verifies the file is non-empty
+      - For Total Effort only: re-opens the Results dropdown → clicks "View Excel Result" → saves the Excel file alongside the PDF
       - Per-client failures don't stop subsequent clients
-   5. Closes the report tab and goes back to the main page
+   5. For Total Effort only, after every client has run: reads each client's Excel file's "Billable Distribution" tab, extracts the Offshore / Onshore / Premier Services totals from the "Total" row, and writes them to `Litware Billing {Month} {Year}.csv` in the Billing output folder. Clients whose PDF or Excel download failed get a blank row instead of stopping the CSV write.
+   6. Closes the report tab and goes back to the main page
 4. Clicks **Disconnect** to cleanly end the server-side session
 5. Closes the browser
 
@@ -99,13 +112,14 @@ report_downloader/
 │   ├── browser.py          # launch, login detection, login, disconnect
 │   ├── report.py           # navigate to the report list, open Client Time Dashboard V5
 │   ├── filters.py          # client filter (bootstrap-select), date pickers
-│   └── download.py         # Execute + wait + Results dropdown + PDF capture
+│   └── download.py         # Execute + wait + Results dropdown + PDF/Excel capture
+├── billing.py              # Excel "Billable Distribution" extraction + Litware billing CSV writer
 ├── config.py               # DPAPI-encrypted credential persistence
 ├── naming.py               # filename builder with collision suffixing
 ├── events.py               # LogEvent / ProgressEvent / SummaryEvent + StopRequested
 └── validators.py           # GUI input validation (pure functions)
 
-tests/                      # 52 unit tests
+tests/                      # 110 unit tests
 scripts/                    # diagnostic probes against the live site
 docs/superpowers/           # original design spec + implementation plan
 ```

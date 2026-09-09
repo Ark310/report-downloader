@@ -15,28 +15,23 @@ class ReportDefinition:
         date_filter_indices: Indices of the date filter columns on the
             report's params page. Each index `i` corresponds to inputs
             <i>_Value_1 (start) and <i>_Value_2 (end).
-        download_excel: Whether to also download the report as Excel format.
-            Defaults to False.
     """
 
     link_text: str
     filename_suffix: str
     date_filter_indices: tuple[int, ...]
-    download_excel: bool = False
 
 
 TOTAL_EFFORT = ReportDefinition(
     link_text="Client Time Dashboard V5",
     filename_suffix="Total Effort",
     date_filter_indices=(1, 2),
-    download_excel=True,
 )
 
 MOMENTUM = ReportDefinition(
     link_text="Client Momentum Dashboard V4",
     filename_suffix="Momentum",
     date_filter_indices=(4,),
-    download_excel=False,
 )
 
 

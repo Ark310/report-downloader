@@ -2,7 +2,7 @@
 
 Produces a single `ReportDownloader.exe` that supports both reports — Client Time Dashboard V5 ("Total Effort") and Client Momentum Dashboard V4 ("Momentum") — selected via checkboxes in the GUI.
 
-The previous single-report build is archived under `old/retired versions/v1/` if you need to roll back.
+Total Effort also downloads an Excel file per client, and a `Litware Billing {Month} {Year}.csv` is generated from those Excel files after each run. Earlier single-report (v1) and single-output-folder (v2) builds are archived under `old/retired versions/` if you need to roll back.
 
 ## Prerequisites
 
@@ -34,6 +34,7 @@ Output: `dist\ReportDownloader.exe` (single file, bundles Chromium). The exe bun
 - Playwright + the Chromium binaries it downloaded
 - Tkinter (Tcl/Tk runtime)
 - `tkcalendar` and `pywin32` for the calendar pickers and DPAPI credential storage
+- `openpyxl` for reading the Total Effort Excel files when generating the billing CSV
 
 Typical size: ~200 MB (most of which is Chromium).
 
@@ -58,6 +59,7 @@ Credentials, when remembered, are encrypted via Windows DPAPI and stored per-use
 | Symptom | Fix |
 |---|---|
 | Build fails with `ModuleNotFoundError: babel.numbers` | `pip install babel`, rebuild |
+| `ModuleNotFoundError: openpyxl` | `pip install openpyxl`, rebuild |
 | Built exe crashes on Chromium launch | Re-run `python -m playwright install chromium`, rebuild |
 | Built exe shows blank window on Windows N edition | Install the Media Feature Pack from Microsoft |
 | Antivirus quarantines the exe | False positive on PyInstaller bundles; allowlist the exe or sign it |

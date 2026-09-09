@@ -1,5 +1,4 @@
 # build.spec — PyInstaller spec for Report Downloader
-# Run with: pyinstaller build.spec
 import os
 import pathlib
 
@@ -12,7 +11,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[(str(PLAYWRIGHT_DIR), "ms-playwright")],
-    hiddenimports=["tkcalendar", "babel.numbers"],
+    hiddenimports=["tkcalendar", "babel.numbers", "openpyxl", "et_xmlfile"],
     hookspath=[],
     runtime_hooks=[],
     excludes=[],

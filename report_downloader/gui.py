@@ -33,8 +33,8 @@ def _previous_month_range(today: date) -> tuple[date, date]:
 class ReportDownloaderApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        root.title("Report Downloader")
-        root.geometry("780x720")
+        root.title("Report Downloader v2.1")
+        root.geometry("820x780")
 
         self.events: queue.Queue = queue.Queue()
         self.stop_flag = threading.Event()
@@ -44,7 +44,6 @@ class ReportDownloaderApp:
         self._load_config()
         self._poll_events()
 
-    # ---------- UI ----------
     def _build_ui(self) -> None:
         pad = {"padx": 8, "pady": 4}
         frm = ttk.Frame(self.root)
@@ -60,14 +59,12 @@ class ReportDownloaderApp:
 
         ttk.Label(frm, text="Username").grid(row=row, column=0, sticky="e", **pad)
         self.username_var = tk.StringVar()
-        self.username_entry = ttk.Entry(frm, textvariable=self.username_var)
-        self.username_entry.grid(row=row, column=1, columnspan=2, sticky="we", **pad)
+        ttk.Entry(frm, textvariable=self.username_var).grid(row=row, column=1, columnspan=2, sticky="we", **pad)
         row += 1
 
         ttk.Label(frm, text="Password").grid(row=row, column=0, sticky="e", **pad)
         self.password_var = tk.StringVar()
-        self.password_entry = ttk.Entry(frm, textvariable=self.password_var, show="•")
-        self.password_entry.grid(row=row, column=1, columnspan=2, sticky="we", **pad)
+        ttk.Entry(frm, textvariable=self.password_var, show="•").grid(row=row, column=1, columnspan=2, sticky="we", **pad)
         row += 1
 
         self.remember_var = tk.BooleanVar(value=False)
@@ -78,8 +75,7 @@ class ReportDownloaderApp:
 
         ttk.Label(frm, text="Clients").grid(row=row, column=0, sticky="ne", **pad)
         self.clients_var = tk.StringVar()
-        self.clients_entry = ttk.Entry(frm, textvariable=self.clients_var)
-        self.clients_entry.grid(row=row, column=1, columnspan=2, sticky="we", **pad)
+        ttk.Entry(frm, textvariable=self.clients_var).grid(row=row, column=1, columnspan=2, sticky="we", **pad)
         row += 1
         ttk.Label(frm, text="(comma-separated — one PDF per client per selected report)", foreground="#666").grid(
             row=row, column=1, sticky="w", padx=8
@@ -91,16 +87,8 @@ class ReportDownloaderApp:
         reports_frame.grid(row=row, column=1, columnspan=2, sticky="w", **pad)
         self.total_effort_var = tk.BooleanVar(value=True)
         self.momentum_var = tk.BooleanVar(value=True)
-        ttk.Checkbutton(
-            reports_frame,
-            text="Total Effort  (Client Time Dashboard V5)",
-            variable=self.total_effort_var,
-        ).pack(anchor="w")
-        ttk.Checkbutton(
-            reports_frame,
-            text="Momentum  (Client Momentum Dashboard V4)",
-            variable=self.momentum_var,
-        ).pack(anchor="w")
+        ttk.Checkbutton(reports_frame, text="Total Effort  (Client Time Dashboard V5)", variable=self.total_effort_var).pack(anchor="w")
+        ttk.Checkbutton(reports_frame, text="Momentum  (Client Momentum Dashboard V4)", variable=self.momentum_var).pack(anchor="w")
         row += 1
 
         ttk.Label(frm, text="Start date").grid(row=row, column=0, sticky="e", **pad)
@@ -114,11 +102,27 @@ class ReportDownloaderApp:
         self.end_picker.grid(row=row, column=2, sticky="w", **pad)
         row += 1
 
-        ttk.Label(frm, text="Output folder").grid(row=row, column=0, sticky="e", **pad)
-        self.output_var = tk.StringVar()
-        ttk.Entry(frm, textvariable=self.output_var).grid(row=row, column=1, sticky="we", **pad)
-        ttk.Button(frm, text="Browse…", command=self._browse).grid(row=row, column=2, **pad)
+        # --- Save locations ---
+        loc_frame = ttk.LabelFrame(frm, text="Save locations")
+        loc_frame.grid(row=row, column=0, columnspan=3, sticky="we", **pad)
+        loc_frame.columnconfigure(1, weight=1)
         row += 1
+
+        folder_rows = [
+            ("Total Effort PDF:",   "output_effort_pdf_var"),
+            ("Total Effort Excel:", "output_effort_excel_var"),
+            ("Momentum:",           "output_momentum_var"),
+            ("Billing output:",     "output_billing_var"),
+        ]
+        for loc_row, (label_text, var_name) in enumerate(folder_rows):
+            setattr(self, var_name, tk.StringVar())
+            var = getattr(self, var_name)
+            ttk.Label(loc_frame, text=label_text).grid(row=loc_row, column=0, sticky="e", **pad)
+            ttk.Entry(loc_frame, textvariable=var).grid(row=loc_row, column=1, sticky="we", **pad)
+            ttk.Button(
+                loc_frame, text="Browse…",
+                command=lambda v=var: self._browse_for(v),
+            ).grid(row=loc_row, column=2, **pad)
 
         self.show_browser_var = tk.BooleanVar(value=True)
         ttk.Checkbutton(frm, text="Show browser window", variable=self.show_browser_var).grid(
@@ -126,9 +130,7 @@ class ReportDownloaderApp:
         )
         row += 1
 
-        ttk.Separator(frm, orient="horizontal").grid(
-            row=row, column=0, columnspan=3, sticky="we", pady=8
-        )
+        ttk.Separator(frm, orient="horizontal").grid(row=row, column=0, columnspan=3, sticky="we", pady=8)
         row += 1
 
         self.progress_bar = ttk.Progressbar(frm, mode="determinate", maximum=1)
@@ -144,13 +146,13 @@ class ReportDownloaderApp:
         log_frame = ttk.LabelFrame(frm, text="Progress log")
         log_frame.grid(row=row, column=0, columnspan=3, sticky="nsew", **pad)
         frm.rowconfigure(row, weight=1)
-        # Keep state="normal" so Ctrl+C and selection work natively; block edits via key binding.
-        self.log_text = tk.Text(log_frame, height=14, wrap="word", undo=False)
+        self.log_text = tk.Text(log_frame, height=12, wrap="word", undo=False)
         self.log_text.pack(side="left", fill="both", expand=True)
         scroll = ttk.Scrollbar(log_frame, command=self.log_text.yview)
         scroll.pack(side="right", fill="y")
         self.log_text.configure(yscrollcommand=scroll.set)
         self.log_text.tag_config("error", foreground="#a00")
+        self.log_text.tag_config("warning", foreground="#b07000")
         self._make_log_readonly()
         row += 1
 
@@ -169,7 +171,6 @@ class ReportDownloaderApp:
         row += 1
         self.error_label.grid(row=row, column=0, columnspan=3, sticky="w", padx=8)
 
-    # ---------- Config ----------
     def _load_config(self) -> None:
         try:
             cfg = cfg_mod.load()
@@ -179,7 +180,10 @@ class ReportDownloaderApp:
         self.username_var.set(cfg.username)
         self.password_var.set(cfg.password)
         self.remember_var.set(cfg.remember)
-        self.output_var.set(cfg.last_output_folder)
+        self.output_effort_pdf_var.set(cfg.output_folder_effort_pdf)
+        self.output_effort_excel_var.set(cfg.output_folder_effort_excel)
+        self.output_momentum_var.set(cfg.output_folder_momentum)
+        self.output_billing_var.set(cfg.output_folder_billing)
 
     def _save_config(self) -> None:
         cfg_mod.save(
@@ -187,16 +191,18 @@ class ReportDownloaderApp:
                 url=self.url_var.get(),
                 username=self.username_var.get(),
                 password=self.password_var.get(),
-                last_output_folder=self.output_var.get(),
                 remember=self.remember_var.get(),
+                output_folder_effort_pdf=self.output_effort_pdf_var.get(),
+                output_folder_effort_excel=self.output_effort_excel_var.get(),
+                output_folder_momentum=self.output_momentum_var.get(),
+                output_folder_billing=self.output_billing_var.get(),
             )
         )
 
-    # ---------- Handlers ----------
-    def _browse(self) -> None:
-        folder = filedialog.askdirectory(initialdir=self.output_var.get() or str(Path.home()))
+    def _browse_for(self, var: tk.StringVar) -> None:
+        folder = filedialog.askdirectory(initialdir=var.get() or str(Path.home()))
         if folder:
-            self.output_var.set(folder)
+            var.set(folder)
 
     def _on_start(self) -> None:
         self.error_label.config(text="")
@@ -208,7 +214,12 @@ class ReportDownloaderApp:
                 clients_raw=self.clients_var.get(),
                 start_date=self.start_picker.get_date(),
                 end_date=self.end_picker.get_date(),
-                output_folder=self.output_var.get(),
+                output_folder_effort_pdf=self.output_effort_pdf_var.get(),
+                output_folder_effort_excel=self.output_effort_excel_var.get(),
+                output_folder_momentum=self.output_momentum_var.get(),
+                output_folder_billing=self.output_billing_var.get(),
+                total_effort=self.total_effort_var.get(),
+                momentum=self.momentum_var.get(),
             )
             reports = parse_reports(
                 total_effort=self.total_effort_var.get(),
@@ -231,7 +242,10 @@ class ReportDownloaderApp:
             reports=reports,
             start_date=self.start_picker.get_date(),
             end_date=self.end_picker.get_date(),
-            output_dir=Path(self.output_var.get()),
+            output_dir_effort_pdf=Path(self.output_effort_pdf_var.get()),
+            output_dir_effort_excel=Path(self.output_effort_excel_var.get()),
+            output_dir_momentum=Path(self.output_momentum_var.get()),
+            output_dir_billing=Path(self.output_billing_var.get()),
             headless=not self.show_browser_var.get(),
         )
 
@@ -248,11 +262,10 @@ class ReportDownloaderApp:
         self.stop_flag.set()
         self.stop_btn.config(state="disabled")
 
-    # ---------- Event pump ----------
     def _poll_events(self) -> None:
         for ev in drain(self.events):
             if isinstance(ev, LogEvent):
-                self._append_log(ev.message, error=ev.level == LogLevel.ERROR)
+                self._append_log(ev.message, level=ev.level)
             elif isinstance(ev, ProgressEvent):
                 self.progress_bar.config(maximum=ev.total, value=ev.current)
                 if ev.report_total > 1:
@@ -274,35 +287,32 @@ class ReportDownloaderApp:
         self.progress_report_label.config(text="")
         self.progress_client_label.config(text="Idle")
 
-    # ---------- Log ----------
     def _make_log_readonly(self) -> None:
-        """Block edits in the log widget while keeping selection + Ctrl+C working."""
-        allowed = {"<Control-c>", "<Control-C>", "<Control-a>", "<Control-A>", "<Control-Insert>"}
-
         def block_edit(event):
-            # Allow navigation, selection, and copy shortcuts; block typing/paste/cut.
-            seq = event.keysym
-            if event.state & 0x4:  # Control held
+            if event.state & 0x4:
                 if event.keysym in ("c", "C", "a", "A", "Insert"):
-                    return None  # allow
-                return "break"  # block ctrl+v, ctrl+x, ctrl+z, etc.
-            if seq in ("Left", "Right", "Up", "Down", "Home", "End", "Prior", "Next", "Shift_L", "Shift_R", "Control_L", "Control_R"):
+                    return None
+                return "break"
+            if event.keysym in ("Left", "Right", "Up", "Down", "Home", "End",
+                                "Prior", "Next", "Shift_L", "Shift_R",
+                                "Control_L", "Control_R"):
                 return None
             return "break"
 
         self.log_text.bind("<Key>", block_edit)
-        # Also block paste-on-middle-click and drag-drop
         self.log_text.bind("<<Paste>>", lambda e: "break")
         self.log_text.bind("<<Cut>>", lambda e: "break")
 
     def _clear_log(self) -> None:
         self.log_text.delete("1.0", "end")
 
-    def _append_log(self, msg: str, *, error: bool = False) -> None:
+    def _append_log(self, msg: str, *, level: LogLevel = LogLevel.INFO) -> None:
         stamp = datetime.now().strftime("%H:%M:%S")
         line = f"[{stamp}] {msg}\n"
-        if error:
+        if level == LogLevel.ERROR:
             self.log_text.insert("end", line, "error")
+        elif level == LogLevel.WARNING:
+            self.log_text.insert("end", line, "warning")
         else:
             self.log_text.insert("end", line)
         self.log_text.see("end")
@@ -311,7 +321,6 @@ class ReportDownloaderApp:
         text = self.log_text.get("1.0", "end-1c")
         self.root.clipboard_clear()
         self.root.clipboard_append(text)
-        # Keep clipboard contents available after the app closes
         self.root.update()
 
     def _save_log(self) -> None:

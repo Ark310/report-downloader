@@ -4,3 +4,4 @@ pywin32==308
 pytest==8.3.4
 pytest-mock==3.14.0
 pyinstaller==6.11.1
+openpyxl>=3.1.0

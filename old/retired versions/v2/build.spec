@@ -1,4 +1,5 @@
-# build.spec — PyInstaller spec for Report Downloader v2.1 Beta
+# build.spec — PyInstaller spec for Report Downloader
+# Run with: pyinstaller build.spec
 import os
 import pathlib
 
@@ -11,7 +12,7 @@ a = Analysis(
     pathex=[],
     binaries=[],
     datas=[(str(PLAYWRIGHT_DIR), "ms-playwright")],
-    hiddenimports=["tkcalendar", "babel.numbers", "openpyxl", "et_xmlfile"],
+    hiddenimports=["tkcalendar", "babel.numbers"],
     hookspath=[],
     runtime_hooks=[],
     excludes=[],
@@ -19,7 +20,7 @@ a = Analysis(
 pyz = PYZ(a.pure, a.zipped_data, cipher=block_cipher)
 exe = EXE(
     pyz, a.scripts, a.binaries, a.zipfiles, a.datas,
-    name="ReportDownloaderBeta",
+    name="ReportDownloader",
     debug=False,
     strip=False,
     upx=False,
