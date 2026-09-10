@@ -34,6 +34,14 @@ def root():
     window.destroy()
 
 
+def _walk_widgets(widget):
+    """All descendants of widget, depth-first — used to search the masthead
+    without depending on its internal frame nesting."""
+    for child in widget.winfo_children():
+        yield child
+        yield from _walk_widgets(child)
+
+
 def test_logo_path_is_none_when_the_folder_is_empty(tmp_path, monkeypatch):
     """The app must work before anyone has supplied a logo."""
     monkeypatch.setattr(assets, "assets_dir", lambda: tmp_path)
@@ -155,12 +163,71 @@ def test_the_version_is_defined_once_in_the_package():
     assert __version__ == "2.2.0"
 
 
-def test_the_window_title_and_masthead_read_the_version_rather_than_hardcoding_it():
-    """A version typed a second time is a version that drifts."""
+def test_the_window_title_and_masthead_read_the_version_rather_than_hardcoding_it(root):
+    """A version typed a second time is a version that drifts.
+
+    The grep below only rules out the literal drifting; it would still pass
+    an implementation that mentions __version__ incidentally while building
+    the title some other way, so the real assertion is behavioural: the
+    constructed window's title must actually equal the f-string built from
+    __version__.
+    """
     import inspect
 
-    from report_downloader import gui
+    from report_downloader import __version__, gui
 
     source = inspect.getsource(gui)
     assert "__version__" in source
     assert "v2.1" not in source and "v2.2" not in source
+
+    gui.ReportDownloaderApp(root)
+    assert root.title() == f"Report Downloader v{__version__}"
+
+
+def test_the_masthead_ground_is_header_bg_and_the_rule_beneath_it_is_brand(root):
+    """The muddy-logo trap this task exists to avoid: HEADER_BG must back the
+    masthead itself, and BRAND must appear only on the 3px rule beneath it —
+    never as the masthead's own background."""
+    from report_downloader.gui import ReportDownloaderApp
+
+    ReportDownloaderApp(root)
+
+    frames = [w for w in root.winfo_children() if isinstance(w, tk.Frame)]
+    header_frames = [w for w in frames if w.cget("bg") == palette.HEADER_BG]
+    rule_frames = [
+        w for w in frames
+        if w.cget("bg") == palette.BRAND and str(w.cget("height")) == "3"
+    ]
+
+    assert header_frames, "no masthead frame with a HEADER_BG background"
+    assert rule_frames, "no 3px rule frame with a BRAND background"
+
+
+def test_the_logo_label_holds_a_live_image_reference(root):
+    """The blank-box guard: Tk garbage-collects a PhotoImage with no live
+    Python reference and silently renders an empty box instead of the logo.
+    label.image must be set to keep the reference alive."""
+    from report_downloader.gui import ReportDownloaderApp
+
+    assert assets.logo_path() is not None, "test requires the committed logo"
+
+    ReportDownloaderApp(root)
+
+    image_labels = [
+        w for w in _walk_widgets(root)
+        if isinstance(w, tk.Label) and getattr(w, "image", None)
+    ]
+    assert image_labels, "no image-bearing label with a live .image reference"
+
+
+def test_the_masthead_title_and_version_labels_carry_the_expected_text(root):
+    from report_downloader import __version__
+    from report_downloader.gui import ReportDownloaderApp
+
+    ReportDownloaderApp(root)
+
+    texts = {
+        w.cget("text") for w in _walk_widgets(root) if isinstance(w, tk.Label)
+    }
+    assert "Report Downloader" in texts
+    assert f"Version {__version__}" in texts
