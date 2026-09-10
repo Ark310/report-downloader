@@ -69,6 +69,57 @@ def test_save_creates_the_parent_directory(tmp_path):
     assert json.loads(path.read_text(encoding="utf-8"))["clients"][0]["name"] == "Acme"
 
 
+def test_save_leaves_no_temp_files_behind(tmp_path):
+    """save_roster writes atomically (temp file + os.replace) so an
+    interrupted write can't leave a truncated clients.json behind; confirm
+    the temp file used to get there doesn't linger."""
+    path = tmp_path / "clients.json"
+    save_roster([ClientEntry("Acme")], path)
+    assert [p.name for p in tmp_path.iterdir()] == ["clients.json"]
+
+
+@pytest.mark.parametrize("bad_document", [
+    {},
+    {"clientz": []},
+    "not a dict at all",
+    ["clients", "as", "a", "list"],
+    {"clients": "not a list"},
+    {"clients": {"name": "Acme"}},
+])
+def test_a_file_missing_or_misshapen_clients_raises(tmp_path, bad_document):
+    path = tmp_path / "clients.json"
+    path.write_text(json.dumps(bad_document), encoding="utf-8")
+
+    with pytest.raises(RosterFileUnreadable) as excinfo:
+        load_roster(path)
+    assert str(path) in str(excinfo.value)
+
+
+@pytest.mark.parametrize("bad_entry", [
+    "Acme",
+    {},
+    {"included": True},
+    {"name": 42},
+    {"name": None},
+])
+def test_a_client_entry_missing_or_invalid_name_raises(tmp_path, bad_entry):
+    path = tmp_path / "clients.json"
+    path.write_text(json.dumps({"clients": [bad_entry]}), encoding="utf-8")
+
+    with pytest.raises(RosterFileUnreadable) as excinfo:
+        load_roster(path)
+    assert str(path) in str(excinfo.value)
+
+
+def test_an_empty_clients_list_loads_as_a_deliberately_emptied_roster(tmp_path):
+    """{"clients": []} is a roster the user emptied on purpose, not a
+    malformed file — it must load cleanly rather than raising."""
+    path = tmp_path / "clients.json"
+    path.write_text(json.dumps({"clients": []}), encoding="utf-8")
+
+    assert load_roster(path) == []
+
+
 def test_the_roster_lives_beside_the_config():
     """Separate files, so a corrupt roster cannot take the saved credentials
     down with it."""
@@ -89,6 +140,24 @@ def test_add_client_leaves_the_original_list_untouched():
     entries = [ClientEntry("Acme")]
     add_client(entries, "Beta")
     assert [e.name for e in entries] == ["Acme"]
+
+
+def test_add_client_does_not_alias_the_callers_entries():
+    """add_client must rebuild every ClientEntry rather than reusing the
+    caller's instances. ClientEntry is a mutable dataclass and the checklist
+    widget mutates `.included` in place, so if the returned list shared
+    entry objects with the caller's list, ticking a checkbox on one would
+    silently flip the flag on the other."""
+    original = ClientEntry("Acme", included=True)
+    entries = [original]
+    result = add_client(entries, "Beta")
+
+    acme_in_result = next(e for e in result if e.name == "Acme")
+    acme_in_result.included = False
+
+    assert original.included is True
+    assert entries[0].included is True
+    assert acme_in_result is not original
 
 
 def test_a_new_client_starts_included():

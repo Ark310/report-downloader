@@ -13,6 +13,8 @@ apart, and then what the user sees on reopening is not what they last chose.
 from __future__ import annotations
 
 import json
+import os
+import tempfile
 from collections.abc import Sequence
 from dataclasses import dataclass
 from pathlib import Path
@@ -65,6 +67,12 @@ def load_roster(path: Path | None = None) -> list[ClientEntry]:
     returning the seed for a corrupt file would mean the next save silently
     overwrote it: every client added since, every one unticked, replaced by the
     32-entry seed, unrecoverably, from a single stray comma.
+
+    The same is true of a file that parses as JSON but has the wrong shape —
+    missing "clients", or an entry with no "name" — so those raise too rather
+    than silently loading as an empty roster or leaking a bare KeyError.
+    `{"clients": []}` is the one exception: that is a roster the user
+    deliberately emptied, and it loads cleanly.
     """
     target = Path(path) if path else roster_path()
     if not target.exists():
@@ -72,31 +80,82 @@ def load_roster(path: Path | None = None) -> list[ClientEntry]:
     try:
         data = json.loads(target.read_text(encoding="utf-8"))
     except (OSError, json.JSONDecodeError) as exc:
-        raise RosterFileUnreadable(
-            f"{target} exists but could not be read: {type(exc).__name__}: {exc}. "
-            f"Refusing to continue, because the next save would overwrite it and "
-            f"the edits in it cannot be recovered. Fix or move the file."
-        ) from exc
+        raise _unreadable(target, f"could not be read: {type(exc).__name__}: {exc}") from exc
+
+    clients = _require_clients_list(data, target)
     return [
-        ClientEntry(name=e["name"], included=bool(e.get("included", True)))
-        for e in data.get("clients", [])
+        ClientEntry(name=_require_name(entry, target), included=bool(entry.get("included", True)))
+        for entry in clients
     ]
 
 
+def _unreadable(target: Path, problem: str) -> RosterFileUnreadable:
+    return RosterFileUnreadable(
+        f"{target} exists but {problem}. Refusing to continue, because the next "
+        f"save would overwrite it and the edits in it cannot be recovered. Fix or "
+        f"move the file."
+    )
+
+
+def _require_clients_list(data: object, target: Path) -> list:
+    if not isinstance(data, dict):
+        raise _unreadable(target, "does not contain a JSON object")
+    if "clients" not in data:
+        raise _unreadable(target, 'is missing its top-level "clients" list')
+    clients = data["clients"]
+    if not isinstance(clients, list):
+        raise _unreadable(target, '"clients" is not a list')
+    return clients
+
+
+def _require_name(entry: object, target: Path) -> str:
+    if not isinstance(entry, dict) or not isinstance(entry.get("name"), str):
+        raise _unreadable(target, 'has a client entry with a missing or invalid "name"')
+    return entry["name"]
+
+
 def save_roster(entries: Sequence[ClientEntry], path: Path | None = None) -> Path:
+    """Write the roster, atomically.
+
+    Written to a temp file in the same directory and swapped into place with
+    `os.replace`, which is atomic on Windows. Without this, a write
+    interrupted partway (crash, power loss) leaves a truncated file — and once
+    `load_roster` refuses to silently reseed a malformed file, that truncated
+    file becomes a hard error the user has to repair by hand rather than a
+    quiet reseed.
+    """
     target = Path(path) if path else roster_path()
     target.parent.mkdir(parents=True, exist_ok=True)
     payload = {"clients": [{"name": e.name, "included": e.included} for e in entries]}
-    target.write_text(json.dumps(payload, indent=2, ensure_ascii=False) + "\n",
-                      encoding="utf-8")
+    text = json.dumps(payload, indent=2, ensure_ascii=False) + "\n"
+
+    fd, tmp_name = tempfile.mkstemp(dir=target.parent, prefix=f".{target.name}.", suffix=".tmp")
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as f:
+            f.write(text)
+        os.replace(tmp_name, target)
+    except BaseException:
+        try:
+            os.remove(tmp_name)
+        except OSError:
+            pass
+        raise
     return target
 
 
 def add_client(entries: Sequence[ClientEntry], name: str) -> list[ClientEntry]:
-    """Return a new list with `name` added, sorted. Raises RosterError."""
+    """Return a new list with `name` added, sorted. Raises RosterError.
+
+    Rebuilds every entry rather than reusing the caller's `ClientEntry`
+    instances, matching `rename_client` and `remove_client`. `ClientEntry` is
+    a mutable dataclass and the checklist widget mutates `.included` in
+    place, so reusing the caller's objects here would let that mutation leak
+    back into the caller's own list.
+    """
     cleaned = _clean(name)
     _reject_duplicate(entries, cleaned)
-    return _sorted(list(entries) + [ClientEntry(cleaned)])
+    out = [ClientEntry(e.name, e.included) for e in entries] + [ClientEntry(cleaned)]
+    return _sorted(out)
 
 
 def rename_client(entries: Sequence[ClientEntry], old: str,
