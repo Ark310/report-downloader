@@ -246,7 +246,9 @@ class ReportDownloaderApp:
     def _on_manage_clients(self) -> None:
         from report_downloader.roster_dialog import RosterDialog
 
-        RosterDialog(self.root)
+        dialog = RosterDialog(self.root)
+        dialog.grab_set()
+        self.root.wait_window(dialog)
         self.client_list.reload()
 
     def _on_start(self) -> None:
