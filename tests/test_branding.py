@@ -221,13 +221,20 @@ def test_the_logo_label_holds_a_live_image_reference(root):
 
 
 def test_the_masthead_title_and_version_labels_carry_the_expected_text(root):
+    """The version label's text is asserted exactly against the real widget,
+    not just checked for membership among all label texts — a set-membership
+    check would still pass a version label mis-typed as e.g. "Version 2" or
+    a stray non-v-prefixed literal that the grep-based version test cannot
+    see, so long as *some other* label happened to say the right thing."""
     from report_downloader import __version__
     from report_downloader.gui import ReportDownloaderApp
 
     ReportDownloaderApp(root)
 
-    texts = {
-        w.cget("text") for w in _walk_widgets(root) if isinstance(w, tk.Label)
-    }
+    labels = [w for w in _walk_widgets(root) if isinstance(w, tk.Label)]
+    texts = {w.cget("text") for w in labels}
     assert "Report Downloader" in texts
-    assert f"Version {__version__}" in texts
+
+    version_labels = [w for w in labels if w.cget("text").startswith("Version")]
+    assert len(version_labels) == 1, "expected exactly one version label in the masthead"
+    assert version_labels[0].cget("text") == f"Version {__version__}"
