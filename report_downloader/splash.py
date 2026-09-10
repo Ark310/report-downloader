@@ -35,7 +35,7 @@ def build_splash(root: tk.Tk) -> tk.Toplevel:
     window = tk.Toplevel(root)
     window.overrideredirect(True)
     window.attributes("-topmost", True)
-    window.configure(bg="#ffffff")
+    window.configure(bg=palette.PAPER)
 
     x = (window.winfo_screenwidth() - WIDTH) // 2
     y = (window.winfo_screenheight() - HEIGHT) // 2
@@ -43,7 +43,7 @@ def build_splash(root: tk.Tk) -> tk.Toplevel:
 
     tk.Frame(window, bg=palette.BRAND, width=RULE_WIDTH).pack(side="left", fill="y")
 
-    body = tk.Frame(window, bg="#ffffff")
+    body = tk.Frame(window, bg=palette.PAPER)
     body.pack(side="left", fill="both", expand=True, padx=palette.LOOSE * 2,
               pady=palette.LOOSE)
 
@@ -53,19 +53,19 @@ def build_splash(root: tk.Tk) -> tk.Toplevel:
             image = tk.PhotoImage(file=str(logo_file))
             factor = max(1, image.height() // LOGO_HEIGHT)
             image = image.subsample(factor, factor)
-            label = tk.Label(body, image=image, bg="#ffffff", borderwidth=0)
+            label = tk.Label(body, image=image, bg=palette.PAPER, borderwidth=0)
             label.image = image      # Tk drops un-referenced images
             label.pack(anchor="w", pady=(0, palette.ROOMY))
         except tk.TclError:
             pass                     # an unreadable PNG is cosmetic
 
-    tk.Label(body, text="Report Downloader", bg="#ffffff", fg=palette.BRAND_DEEP,
+    tk.Label(body, text="Report Downloader", bg=palette.PAPER, fg=palette.BRAND_DEEP,
              font=palette.font(palette.TITLE_PX, "bold")).pack(anchor="w")
-    tk.Label(body, text=f"Version {__version__}", bg="#ffffff", fg=palette.MUTED,
+    tk.Label(body, text=f"Version {__version__}", bg=palette.PAPER, fg=palette.MUTED,
              font=palette.font(palette.MICRO_PX)).pack(anchor="w")
 
     window.status_var = tk.StringVar(value="Starting…")
-    tk.Label(body, textvariable=window.status_var, bg="#ffffff", fg=palette.MUTED,
+    tk.Label(body, textvariable=window.status_var, bg=palette.PAPER, fg=palette.MUTED,
              font=palette.font(palette.CAPTION_PX)).pack(anchor="w",
                                                           pady=(palette.ROOMY, 0))
     return window
