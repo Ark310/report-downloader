@@ -23,17 +23,6 @@ def _load_icon_generator():
     return module
 
 
-@pytest.fixture
-def root():
-    try:
-        window = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display available")
-    window.withdraw()
-    yield window
-    window.destroy()
-
-
 def _walk_widgets(widget):
     """All descendants of widget, depth-first — used to search the masthead
     without depending on its internal frame nesting."""

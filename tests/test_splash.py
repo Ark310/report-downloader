@@ -8,17 +8,6 @@ import pytest
 from report_downloader.splash import show_status, startup_splash
 
 
-@pytest.fixture
-def root():
-    try:
-        window = tk.Tk()
-    except tk.TclError:
-        pytest.skip("no display available")
-    window.withdraw()
-    yield window
-    window.destroy()
-
-
 def test_the_splash_closes_on_the_happy_path(root):
     with startup_splash(root) as splash:
         assert splash is not None
