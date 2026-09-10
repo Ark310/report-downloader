@@ -10,8 +10,10 @@ from tkinter import filedialog, ttk
 
 from tkcalendar import DateEntry
 
+from report_downloader import __version__
 from report_downloader import config as cfg_mod
 from report_downloader.automation import PlaywrightAutomation
+from report_downloader.branding import assets, palette
 from report_downloader.events import (
     LogEvent,
     LogLevel,
@@ -33,7 +35,7 @@ def _previous_month_range(today: date) -> tuple[date, date]:
 class ReportDownloaderApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
-        root.title("Report Downloader v2.1")
+        root.title(f"Report Downloader v{__version__}")
         root.geometry("820x780")
 
         self.events: queue.Queue = queue.Queue()
@@ -44,8 +46,49 @@ class ReportDownloaderApp:
         self._load_config()
         self._poll_events()
 
+    def _build_masthead(self) -> None:
+        """A light header with the logo, product name and version.
+
+        The ground is near-white, not BRAND. The logo's ink is dark navy;
+        painting the medium-blue brand behind it is dark-on-medium and reads
+        muddy. The brand colour goes to the 3px rule and the title instead,
+        which keeps the branding while letting the logo read as designed.
+        """
+        bar = tk.Frame(self.root, bg=palette.HEADER_BG)
+        bar.pack(fill="x", side="top")
+
+        inner = tk.Frame(bar, bg=palette.HEADER_BG)
+        inner.pack(fill="x", padx=palette.LOOSE, pady=palette.ROOMY)
+
+        logo_file = assets.logo_path()
+        if logo_file is not None:
+            try:
+                image = tk.PhotoImage(file=str(logo_file))
+                factor = max(1, image.height() // palette.LOGO_HEIGHT)
+                image = image.subsample(factor, factor)
+                label = tk.Label(inner, image=image, bg=palette.HEADER_BG,
+                                 borderwidth=0)
+                # Tk garbage-collects an image with no live reference and
+                # renders a blank box. The widget holds it.
+                label.image = image
+                label.pack(side="left", padx=(0, palette.ROOMY))
+            except tk.TclError:
+                pass          # an unreadable PNG is cosmetic, never fatal
+
+        text = tk.Frame(inner, bg=palette.HEADER_BG)
+        text.pack(side="left", anchor="w")
+        tk.Label(text, text="Report Downloader", bg=palette.HEADER_BG,
+                 fg=palette.BRAND_DEEP,
+                 font=palette.font(palette.HEADING_PX, "bold")).pack(anchor="w")
+        tk.Label(text, text=f"Version {__version__}", bg=palette.HEADER_BG,
+                 fg=palette.MUTED,
+                 font=palette.font(palette.CAPTION_PX)).pack(anchor="w")
+
+        tk.Frame(self.root, bg=palette.BRAND, height=3).pack(fill="x", side="top")
+
     def _build_ui(self) -> None:
-        pad = {"padx": 8, "pady": 4}
+        self._build_masthead()
+        pad = {"padx": palette.SNUG, "pady": palette.TIGHT}
         frm = ttk.Frame(self.root)
         frm.pack(fill="both", expand=True, padx=10, pady=10)
         frm.columnconfigure(1, weight=1)

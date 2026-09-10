@@ -148,3 +148,19 @@ def test_apply_theme_selects_clam_and_defines_named_label_styles(root):
     assert style.lookup("Ok.TLabel", "foreground") == palette.OK
     assert style.lookup("Error.TLabel", "foreground") == palette.ERROR
     assert style.lookup("Muted.TLabel", "foreground") == palette.MUTED
+
+
+def test_the_version_is_defined_once_in_the_package():
+    from report_downloader import __version__
+    assert __version__ == "2.2.0"
+
+
+def test_the_window_title_and_masthead_read_the_version_rather_than_hardcoding_it():
+    """A version typed a second time is a version that drifts."""
+    import inspect
+
+    from report_downloader import gui
+
+    source = inspect.getsource(gui)
+    assert "__version__" in source
+    assert "v2.1" not in source and "v2.2" not in source
