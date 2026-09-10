@@ -89,6 +89,32 @@ def test_a_corrupt_roster_leaves_an_empty_but_explained_checklist(root, store):
     assert store.name in widget.error_var.get()
 
 
+def test_a_single_checkbox_toggle_saves_immediately_and_only_once(root, store, monkeypatch):
+    """Every other save-exercising test in this file goes through set_all(),
+    so the non-suppressed path — one checkbox ticked on its own, outside a
+    bulk operation — has no coverage anywhere else. Without this test, a
+    future edit that widens the set_all() suspend guard (say, into
+    _rebuild()'s var-creation loop) could silently kill per-click saving with
+    the rest of this suite still green."""
+    roster.save_roster(
+        [ClientEntry("Acme", False), ClientEntry("Beta", False)], store)
+    widget = ClientChecklist(root, on_manage=lambda: None)
+
+    save_calls = []
+    real_save_roster = roster.save_roster
+
+    def counting_save_roster(entries, path=None):
+        save_calls.append(1)
+        return real_save_roster(entries, path)
+
+    monkeypatch.setattr(roster, "save_roster", counting_save_roster)
+
+    widget._vars[0].set(True)
+
+    assert save_calls == [1]
+    assert load_roster(store)[0].included is True
+
+
 def test_set_all_writes_the_roster_exactly_once(root, store, monkeypatch):
     """32 clients ticked by one 'Select all' click must be one save, not 32 —
     save_roster is an atomic temp-file-plus-replace, and doing that per

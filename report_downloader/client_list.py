@@ -40,11 +40,10 @@ class ClientChecklist(ttk.LabelFrame):
         body.pack(fill="both", expand=True, padx=palette.SNUG, pady=palette.TIGHT)
 
         # tk.Canvas is not a ttk widget, so apply_theme()'s styling does not
-        # reach it. White matches every ttk surface in the app (TFrame,
-        # TLabel, ... are all configured to "#ffffff" in palette.py, which
-        # has no separate name for that base colour to import here).
+        # reach it — its background is set explicitly to match every ttk
+        # surface in the app.
         self._canvas = tk.Canvas(body, height=rows * ROW_HEIGHT,
-                                 highlightthickness=0, bg="#ffffff")
+                                 highlightthickness=0, bg=palette.PAPER)
         scroll = ttk.Scrollbar(body, orient="vertical",
                                command=self._canvas.yview)
         self._canvas.configure(yscrollcommand=scroll.set)

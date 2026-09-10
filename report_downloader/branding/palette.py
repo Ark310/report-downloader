@@ -16,7 +16,9 @@ BRAND_DEEP = "#3f4f82"
 WARM = "#de9b6f"          # accent: the progress bar
 HEADER_BG = "#f7f8fb"     # near-white, so the logo's dark navy ink reads
 BORDER = "#d4d8e4"
-SURFACE = "#eceef5"
+SURFACE = "#eceef5"       # muted fill: progress trough, scrollbar
+PAPER = "#ffffff"         # the white ground most widgets sit on
+INK = "#1a1a1a"           # default foreground text
 MUTED = "#5a6070"
 OK = "#1e7a4a"            # confirmation lines
 ERROR = "#9c0006"         # matches the workbook's red text in the sibling app
@@ -67,25 +69,25 @@ def apply_theme(root: tk.Misc) -> ttk.Style:
 
     root.option_add("*Font", font(BODY_PX))
 
-    style.configure(".", background="#ffffff", foreground="#1a1a1a",
+    style.configure(".", background=PAPER, foreground=INK,
                     font=font(BODY_PX))
-    style.configure("TFrame", background="#ffffff")
-    style.configure("TLabel", background="#ffffff")
-    style.configure("TCheckbutton", background="#ffffff")
-    style.configure("TRadiobutton", background="#ffffff")
+    style.configure("TFrame", background=PAPER)
+    style.configure("TLabel", background=PAPER)
+    style.configure("TCheckbutton", background=PAPER)
+    style.configure("TRadiobutton", background=PAPER)
 
-    style.configure("TLabelframe", background="#ffffff", bordercolor=BORDER)
-    style.configure("TLabelframe.Label", background="#ffffff",
+    style.configure("TLabelframe", background=PAPER, bordercolor=BORDER)
+    style.configure("TLabelframe.Label", background=PAPER,
                     foreground=BRAND_DEEP, font=font(BODY_PX, "bold"))
 
-    style.configure("TButton", background=BRAND_DEEP, foreground="#ffffff",
+    style.configure("TButton", background=BRAND_DEEP, foreground=PAPER,
                     bordercolor=BRAND_DEEP, focuscolor=BRAND,
                     padding=(ROOMY, SNUG))
     style.map("TButton",
               background=[("active", BRAND), ("disabled", SURFACE)],
               foreground=[("disabled", MUTED)])
 
-    style.configure("TEntry", fieldbackground="#ffffff", bordercolor=BORDER,
+    style.configure("TEntry", fieldbackground=PAPER, bordercolor=BORDER,
                     lightcolor=BORDER, darkcolor=BORDER, padding=TIGHT)
     style.map("TEntry", bordercolor=[("focus", BRAND)])
 
@@ -95,14 +97,14 @@ def apply_theme(root: tk.Misc) -> ttk.Style:
                     darkcolor=WARM)
 
     style.configure("Vertical.TScrollbar", background=SURFACE,
-                    troughcolor="#ffffff", bordercolor=BORDER,
+                    troughcolor=PAPER, bordercolor=BORDER,
                     arrowcolor=MUTED)
 
     # Named styles for the two confirmation lines, so callers set a style
     # rather than retyping a hex value.
-    style.configure("Ok.TLabel", background="#ffffff", foreground=OK)
-    style.configure("Error.TLabel", background="#ffffff", foreground=ERROR)
-    style.configure("Muted.TLabel", background="#ffffff", foreground=MUTED,
+    style.configure("Ok.TLabel", background=PAPER, foreground=OK)
+    style.configure("Error.TLabel", background=PAPER, foreground=ERROR)
+    style.configure("Muted.TLabel", background=PAPER, foreground=MUTED,
                     font=font(CAPTION_PX))
 
     return style
