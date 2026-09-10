@@ -89,6 +89,27 @@ def test_a_corrupt_roster_leaves_an_empty_but_explained_checklist(root, store):
     assert store.name in widget.error_var.get()
 
 
+def test_reload_clears_the_error_banner_once_the_roster_is_fixed(root, store):
+    """reload() clears error_var unconditionally at its top, which is
+    correct — but the corrupt-roster test above only covers the banner
+    *appearing*. The half a user actually experiences as the fix working is
+    the banner going away once they repair clients.json and reopen the app.
+    If a later edit moved the clear into the success path only, a stale
+    "your roster file is broken" message would sit there permanently over a
+    perfectly good roster, and nothing would notice."""
+    store.write_text('{"clients": "not-a-list"}', encoding="utf-8")
+    widget = ClientChecklist(root, on_manage=lambda: None)
+    assert widget.error_var.get() != ""
+    assert widget._error_label.winfo_manager() == "pack"
+
+    roster.save_roster([ClientEntry("Acme")], store)
+    widget.reload()
+
+    assert [e.name for e in widget.entries] == ["Acme"]
+    assert widget.error_var.get() == ""
+    assert widget._error_label.winfo_manager() == ""
+
+
 def test_a_single_checkbox_toggle_saves_immediately_and_only_once(root, store, monkeypatch):
     """Every other save-exercising test in this file goes through set_all(),
     so the non-suppressed path — one checkbox ticked on its own, outside a
