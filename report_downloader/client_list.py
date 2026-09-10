@@ -1,0 +1,165 @@
+"""The main window's client checklist — the roster, rendered as checkboxes.
+
+Replaces the comma-separated text field. Ticking a client writes the roster
+immediately, because the tick IS the roster's `included` flag: what the user
+last chose is what they see the next time they open the app, with no second
+piece of state to drift out of sync.
+"""
+from __future__ import annotations
+
+import tkinter as tk
+from collections.abc import Callable
+from tkinter import ttk
+
+from report_downloader import roster
+from report_downloader.branding import palette
+
+ROW_HEIGHT = 24          # px per checkbox row, for sizing the scroll canvas
+
+
+class ClientChecklist(ttk.LabelFrame):
+    def __init__(self, master: tk.Misc, *, on_manage: Callable[[], None],
+                 rows: int = 8) -> None:
+        super().__init__(master, text="Clients")
+        self._on_manage = on_manage
+        self._entries: list[roster.ClientEntry] = []
+        self._vars: list[tk.BooleanVar] = []
+        # Set while a bulk operation (set_all) is in flight, so the per-var
+        # write trace does not fire one save per checkbox — 32 saves for one
+        # "Select all" click, each a temp-file create/write/replace since
+        # save_roster became atomic. A single flag is enough: bulk operations
+        # are synchronous and never nest.
+        self._suspend_save = False
+
+        self.count_var = tk.StringVar(value="")
+        self.error_var = tk.StringVar(value="")
+
+        # A Canvas is the only way to scroll a column of Tk widgets: the inner
+        # frame is a canvas window whose scrollregion tracks its size.
+        self._body = body = ttk.Frame(self)
+        body.pack(fill="both", expand=True, padx=palette.SNUG, pady=palette.TIGHT)
+
+        # tk.Canvas is not a ttk widget, so apply_theme()'s styling does not
+        # reach it. White matches every ttk surface in the app (TFrame,
+        # TLabel, ... are all configured to "#ffffff" in palette.py, which
+        # has no separate name for that base colour to import here).
+        self._canvas = tk.Canvas(body, height=rows * ROW_HEIGHT,
+                                 highlightthickness=0, bg="#ffffff")
+        scroll = ttk.Scrollbar(body, orient="vertical",
+                               command=self._canvas.yview)
+        self._canvas.configure(yscrollcommand=scroll.set)
+        self._canvas.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+
+        self._rows = ttk.Frame(self._canvas)
+        self._window = self._canvas.create_window((0, 0), window=self._rows,
+                                                  anchor="nw")
+        self._rows.bind("<Configure>", self._on_rows_resized)
+        self._canvas.bind("<Configure>", self._on_canvas_resized)
+
+        self._error_label = ttk.Label(self, textvariable=self.error_var,
+                                      style="Error.TLabel")
+        # Wrap to whatever width the label is actually given rather than a
+        # guessed pixel count — the message names a full file path, which
+        # varies a lot in length.
+        self._error_label.bind(
+            "<Configure>", lambda e: self._error_label.configure(wraplength=e.width))
+        # Packed only when there is something to show — reload() controls
+        # this, so a healthy roster never carries an empty reserved row.
+
+        controls = ttk.Frame(self)
+        controls.pack(fill="x", padx=palette.SNUG, pady=(0, palette.SNUG))
+        ttk.Button(controls, text="Select all",
+                   command=lambda: self.set_all(True)).pack(side="left")
+        ttk.Button(controls, text="Select none",
+                   command=lambda: self.set_all(False)).pack(side="left",
+                                                             padx=(palette.SNUG, 0))
+        self.manage_button = ttk.Button(controls, text="Manage clients…",
+                                        command=self._on_manage)
+        self.manage_button.pack(side="left", padx=(palette.ROOMY, 0))
+        ttk.Label(controls, textvariable=self.count_var,
+                  style="Muted.TLabel").pack(side="right")
+
+        self.reload()
+
+    # --- public surface ----------------------------------------------------
+
+    @property
+    def entries(self) -> list[roster.ClientEntry]:
+        return self._entries
+
+    def selected_names(self) -> list[str]:
+        return [e.name for e in self._entries if e.included]
+
+    def reload(self) -> None:
+        """Re-read the roster from disk and rebuild the rows.
+
+        A corrupt roster file must not take the window down with it: this
+        widget is built inside ReportDownloaderApp.__init__, which launch_gui
+        runs inside the startup splash's context manager. An uncaught
+        exception here closes the splash correctly but then kills a
+        *windowed* exe — the app flashes and vanishes with no console for a
+        traceback to land in. So the failure is caught, the checklist is left
+        empty, and roster.py's own explanation (which names the path, says
+        what is wrong, and confirms nothing was overwritten) is shown in the
+        widget where the user can actually read it.
+        """
+        self.error_var.set("")
+        self._error_label.pack_forget()
+        try:
+            self._entries = roster.load_roster()
+        except roster.RosterFileUnreadable as exc:
+            self._entries = []
+            self.error_var.set(str(exc))
+            self._error_label.pack(fill="x", padx=palette.SNUG,
+                                   pady=(0, palette.TIGHT), before=self._body)
+        self._rebuild()
+
+    def set_all(self, included: bool) -> None:
+        self._suspend_save = True
+        try:
+            for var in self._vars:
+                var.set(included)
+        finally:
+            self._suspend_save = False
+        self._sync_and_save()
+
+    # --- internals ---------------------------------------------------------
+
+    def _rebuild(self) -> None:
+        for child in self._rows.winfo_children():
+            child.destroy()
+        self._vars = []
+        for entry in self._entries:
+            var = tk.BooleanVar(value=entry.included)
+            var.trace_add("write", lambda *_: self._on_var_written())
+            ttk.Checkbutton(self._rows, text=entry.name, variable=var).pack(
+                anchor="w", pady=1)
+            self._vars.append(var)
+        self._update_count()
+
+    def _on_var_written(self) -> None:
+        # During set_all(), every var is written in a loop; saving here would
+        # mean one atomic temp-file-plus-replace per checkbox for a single
+        # click. set_all() saves once itself after the loop finishes.
+        if self._suspend_save:
+            return
+        self._sync_and_save()
+
+    def _sync_and_save(self) -> None:
+        for entry, var in zip(self._entries, self._vars):
+            entry.included = bool(var.get())
+        roster.save_roster(self._entries)
+        self._update_count()
+
+    def _update_count(self) -> None:
+        self.count_var.set(
+            f"{len(self.selected_names())} of {len(self._entries)} selected")
+
+    def _on_rows_resized(self, _event: tk.Event) -> None:
+        self._canvas.configure(scrollregion=self._canvas.bbox("all"))
+
+    def _on_canvas_resized(self, event: tk.Event) -> None:
+        # Without this the inner frame keeps its requested width and the
+        # checkboxes sit in a narrow column on the left of a wide canvas.
+        self._canvas.itemconfigure(self._window, width=event.width)

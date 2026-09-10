@@ -14,6 +14,7 @@ from report_downloader import __version__
 from report_downloader import config as cfg_mod
 from report_downloader.automation import PlaywrightAutomation
 from report_downloader.branding import assets, palette
+from report_downloader.client_list import ClientChecklist
 from report_downloader.events import (
     LogEvent,
     LogLevel,
@@ -116,13 +117,8 @@ class ReportDownloaderApp:
         )
         row += 1
 
-        ttk.Label(frm, text="Clients").grid(row=row, column=0, sticky="ne", **pad)
-        self.clients_var = tk.StringVar()
-        ttk.Entry(frm, textvariable=self.clients_var).grid(row=row, column=1, columnspan=2, sticky="we", **pad)
-        row += 1
-        ttk.Label(frm, text="(comma-separated — one PDF per client per selected report)", foreground="#666").grid(
-            row=row, column=1, sticky="w", padx=8
-        )
+        self.client_list = ClientChecklist(frm, on_manage=self._on_manage_clients)
+        self.client_list.grid(row=row, column=0, columnspan=3, sticky="nsew", **pad)
         row += 1
 
         ttk.Label(frm, text="Reports").grid(row=row, column=0, sticky="ne", **pad)
@@ -247,6 +243,12 @@ class ReportDownloaderApp:
         if folder:
             var.set(folder)
 
+    def _on_manage_clients(self) -> None:
+        from report_downloader.roster_dialog import RosterDialog
+
+        RosterDialog(self.root)
+        self.client_list.reload()
+
     def _on_start(self) -> None:
         self.error_label.config(text="")
         try:
@@ -254,7 +256,7 @@ class ReportDownloaderApp:
                 url=self.url_var.get(),
                 username=self.username_var.get(),
                 password=self.password_var.get(),
-                clients_raw=self.clients_var.get(),
+                clients=self.client_list.selected_names(),
                 start_date=self.start_picker.get_date(),
                 end_date=self.end_picker.get_date(),
                 output_folder_effort_pdf=self.output_effort_pdf_var.get(),

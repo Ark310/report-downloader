@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import os
+from collections.abc import Sequence
 from datetime import date
 from typing import List
 from urllib.parse import urlparse
@@ -22,12 +23,16 @@ def validate_url(url: str) -> None:
         raise ValidationError("url", "Enter a valid http(s) URL")
 
 
-def parse_clients(raw: str) -> List[str]:
-    clients = [c.strip() for c in raw.split(",")]
-    clients = [c for c in clients if c]
-    if not clients:
-        raise ValidationError("clients", "Enter at least one client")
-    return clients
+def validate_clients(names: Sequence[str]) -> List[str]:
+    """At least one client must be ticked.
+
+    The GUI supplies a list from the checklist rather than a comma-separated
+    string, so there is nothing left to parse — only the at-least-one rule.
+    """
+    chosen = [n.strip() for n in names if n.strip()]
+    if not chosen:
+        raise ValidationError("clients", "Tick at least one client")
+    return chosen
 
 
 def validate_dates(start: date, end: date) -> None:
@@ -49,7 +54,7 @@ def validate_inputs(
     url: str,
     username: str,
     password: str,
-    clients_raw: str,
+    clients: Sequence[str],
     start_date: date,
     end_date: date,
     output_folder_effort_pdf: str,
@@ -64,7 +69,7 @@ def validate_inputs(
         raise ValidationError("username", "Username is required")
     if not password:
         raise ValidationError("password", "Password is required")
-    clients = parse_clients(clients_raw)
+    chosen = validate_clients(clients)
     validate_dates(start_date, end_date)
     if total_effort:
         validate_output_folder(output_folder_effort_pdf, "Total Effort PDF folder")
@@ -72,7 +77,7 @@ def validate_inputs(
         validate_output_folder(output_folder_billing, "Billing output folder")
     if momentum:
         validate_output_folder(output_folder_momentum, "Momentum folder")
-    return clients
+    return chosen
 
 
 def parse_reports(*, total_effort: bool, momentum: bool) -> List["ReportDefinition"]:
