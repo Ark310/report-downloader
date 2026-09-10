@@ -382,6 +382,28 @@ class ReportDownloaderApp:
 
 
 def launch_gui() -> None:
+    from report_downloader.splash import show_status, startup_splash
+
     root = tk.Tk()
-    ReportDownloaderApp(root)
+    # Hidden until the window is built, or an empty grey root frame sits
+    # behind the splash for as long as startup takes.
+    root.withdraw()
+    palette.apply_theme(root)
+
+    icon_file = assets.icon_path()
+    if icon_file is not None:
+        try:
+            root.iconbitmap(str(icon_file))
+        except tk.TclError:
+            pass          # a missing window icon is cosmetic
+
+    # The splash is closed by the context manager on the way out, including
+    # when building the window raises — otherwise a startup failure leaves a
+    # branded rectangle on screen with no window and no error behind it.
+    with startup_splash(root) as splash:
+        show_status(splash, "Loading client roster…")
+        ReportDownloaderApp(root)
+        show_status(splash, "Ready")
+
+    root.deiconify()
     root.mainloop()
