@@ -22,6 +22,12 @@ destroy, which is the precise disaster roster.py exists to prevent. The user
 has to fix or move the file outside the dialog and reopen it; there is no way
 to "unlock" Save from within a dialog that never had a trustworthy starting
 point.
+
+That explanation has to stay legible once shown: _clear_status() restores it
+rather than blanking to "" whenever an unrelated action is cancelled, since
+it is the only on-screen reason Save is locked; and an actual Save click
+while it's showing leads with "Save refused" so the click visibly did
+something, rather than silently redisplaying text already on screen.
 """
 from __future__ import annotations
 
@@ -91,6 +97,14 @@ class RosterDialog(tk.Toplevel):
                                       style="Ok.TLabel")
         self.status_label.pack(fill="x", padx=palette.LOOSE,
                                pady=(0, palette.ROOMY))
+        # Wrap to whatever width the label is actually given rather than a
+        # guessed pixel count — the load-error message names a full file
+        # path, this dialog is .resizable(False, ...) so the user cannot
+        # widen it to read the rest, and this status line is precisely the
+        # screen they need to read to fix the problem. Mirrors
+        # client_list.py's error label, which solved the same problem.
+        self.status_label.bind(
+            "<Configure>", lambda e: self.status_label.configure(wraplength=e.width))
 
         self.protocol("WM_DELETE_WINDOW", self.do_close)
         self._refresh()
@@ -146,9 +160,11 @@ class RosterDialog(tk.Toplevel):
         if self._load_error is not None:
             # Writing now would overwrite the file load_roster() refused to
             # destroy with whatever this dialog was opened or rebuilt with.
-            # Re-show the original explanation rather than a generic refusal
-            # — it already names the path and says nothing was overwritten.
-            self._error(self._load_error)
+            # The banner already shows this same text at rest (see
+            # _clear_status), so an unprefixed repeat here would be the only
+            # feedback a Save click produces and would look like nothing
+            # happened — "Save refused" frames it as a response to the click.
+            self._error(f"Save refused — {self._load_error}")
             return
         roster.save_roster(self.entries)
         self.dirty = False
@@ -199,5 +215,16 @@ class RosterDialog(tk.Toplevel):
         self.status_var.set(message)
 
     def _clear_status(self) -> None:
-        """A stale '✓ Saved' must never sit beneath edits that are not saved."""
-        self.status_var.set("")
+        """A stale '✓ Saved' must never sit beneath edits that are not saved.
+
+        Except when the roster failed to load: that message is the only
+        on-screen explanation of why Save is locked, and a cancelled prompt
+        or a declined Remove confirmation is not a reason to make it
+        disappear. Restore it instead of blanking, so the explanation
+        outlives every action that isn't itself a completed edit or a Save
+        attempt (both of which set their own status via _ok/_error).
+        """
+        if self._load_error is not None:
+            self._error(self._load_error)
+        else:
+            self.status_var.set("")

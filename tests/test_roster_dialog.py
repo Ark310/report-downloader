@@ -187,3 +187,34 @@ def test_save_refuses_to_overwrite_an_unreadable_roster_file(root, corrupt_store
     assert corrupt_store.read_text(encoding="utf-8") == original
     assert d.status_label.cget("style") == "Error.TLabel"
     assert not d.status_var.get().startswith("✓ Saved")
+    # A Save click must visibly do *something* — the banner sits there at
+    # rest showing this exact text (see the test below), so an unprefixed
+    # repeat here would be indistinguishable from the click doing nothing.
+    assert d.status_var.get().startswith("Save refused")
+    assert corrupt_store.name in d.status_var.get()
+
+
+def test_cancelling_an_edit_does_not_wipe_the_load_error_banner(root, corrupt_store):
+    """_clear_status() runs on every cancelled prompt and declined Remove
+    confirmation. When the roster failed to load, that message is the only
+    on-screen reason Save is locked — blanking it on an unrelated cancel
+    would leave the user with no explanation at all."""
+    d = dialog(root, answers=[None])
+
+    d.do_add()
+
+    assert corrupt_store.name in d.status_var.get()
+    assert d.status_label.cget("style") == "Error.TLabel"
+
+
+def test_the_status_label_wraps_to_its_own_width_rather_than_a_wider_window(root, store):
+    """The dialog is not resizable, and the load-error message names a full
+    file path — long enough, on a real install path, to need more width
+    than the dialog has. The label must wrap to whatever width it is
+    actually given rather than demand a wider window. Mirrors
+    client_list.py's identical fix for its own error label."""
+    d = dialog(root)
+
+    d.status_label.event_generate("<Configure>", width=250, height=20)
+
+    assert int(d.status_label.cget("wraplength")) == 250
