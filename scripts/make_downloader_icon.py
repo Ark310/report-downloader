@@ -56,7 +56,7 @@ def _blend_over_white(css_hex: str, ratio: float) -> tuple[int, int, int, int]:
 
 
 # Contoso's palette, so the exe icon and the app header agree.
-SHEET = (255, 255, 255, 255)
+SHEET = _rgba(palette.PAPER)                   # #ffffff  paper
 EDGE = _rgba(palette.BRAND)                    # #51639e  brand
 ARROW = _rgba(palette.BRAND_DEEP)              # #3f4f82  brand deep
 LINES = _blend_over_white(palette.BRAND, 0.5)  # brand at 50% over white, baked opaque

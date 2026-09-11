@@ -8,6 +8,8 @@ from pathlib import Path
 
 import pytest
 
+from report_downloader import config as cfg_mod
+from report_downloader import roster
 from report_downloader.branding import assets, palette
 
 HEX = re.compile(r"^#[0-9a-f]{6}$")
@@ -76,6 +78,7 @@ def test_assets_dir_honours_meipass_when_frozen(tmp_path, monkeypatch):
 
 @pytest.mark.parametrize("name", [
     "BRAND", "BRAND_DEEP", "WARM", "HEADER_BG", "BORDER", "SURFACE", "MUTED", "OK", "ERROR",
+    "PAPER", "INK",
 ])
 def test_every_palette_colour_is_lowercase_css_hex(name):
     assert HEX.match(getattr(palette, name)), name
@@ -131,6 +134,8 @@ def test_the_icon_generator_colours_track_the_palette():
     generator = _load_icon_generator()
     assert generator.EDGE == generator._rgba(palette.BRAND)
     assert generator.ARROW == generator._rgba(palette.BRAND_DEEP)
+    assert generator.SHEET == generator._rgba(palette.PAPER)
+    assert generator.LINES == generator._blend_over_white(palette.BRAND, 0.5)
 
 
 def test_apply_theme_selects_clam_and_defines_named_label_styles(root):
@@ -152,7 +157,21 @@ def test_the_version_is_defined_once_in_the_package():
     assert __version__ == "2.2.0"
 
 
-def test_the_window_title_and_masthead_read_the_version_rather_than_hardcoding_it(root):
+def _patch_user_state(monkeypatch, tmp_path):
+    """Point the roster and config at tmp_path so constructing the real app
+    never reads or writes the developer's own %LOCALAPPDATA%\\ReportDownloader.
+
+    roster.py imports default_config_path BY VALUE
+    (`from report_downloader.config import default_config_path`), so
+    patching cfg_mod.default_config_path alone does not reach roster_path() —
+    roster.roster_path must be patched directly too.
+    """
+    monkeypatch.setattr(cfg_mod, "default_config_path", lambda: tmp_path / "config.json")
+    monkeypatch.setattr(roster, "roster_path", lambda: tmp_path / "clients.json")
+
+
+def test_the_window_title_and_masthead_read_the_version_rather_than_hardcoding_it(
+        root, tmp_path, monkeypatch):
     """A version typed a second time is a version that drifts.
 
     The grep below only rules out the literal drifting; it would still pass
@@ -169,16 +188,19 @@ def test_the_window_title_and_masthead_read_the_version_rather_than_hardcoding_i
     assert "__version__" in source
     assert "v2.1" not in source and "v2.2" not in source
 
+    _patch_user_state(monkeypatch, tmp_path)
     gui.ReportDownloaderApp(root)
     assert root.title() == f"Report Downloader v{__version__}"
 
 
-def test_the_masthead_ground_is_header_bg_and_the_rule_beneath_it_is_brand(root):
+def test_the_masthead_ground_is_header_bg_and_the_rule_beneath_it_is_brand(
+        root, tmp_path, monkeypatch):
     """The muddy-logo trap this task exists to avoid: HEADER_BG must back the
     masthead itself, and BRAND must appear only on the 3px rule beneath it —
     never as the masthead's own background."""
     from report_downloader.gui import ReportDownloaderApp
 
+    _patch_user_state(monkeypatch, tmp_path)
     ReportDownloaderApp(root)
 
     frames = [w for w in root.winfo_children() if isinstance(w, tk.Frame)]
@@ -192,7 +214,7 @@ def test_the_masthead_ground_is_header_bg_and_the_rule_beneath_it_is_brand(root)
     assert rule_frames, "no 3px rule frame with a BRAND background"
 
 
-def test_the_logo_label_holds_a_live_image_reference(root):
+def test_the_logo_label_holds_a_live_image_reference(root, tmp_path, monkeypatch):
     """The blank-box guard: Tk garbage-collects a PhotoImage with no live
     Python reference and silently renders an empty box instead of the logo.
     label.image must be set to keep the reference alive."""
@@ -200,6 +222,7 @@ def test_the_logo_label_holds_a_live_image_reference(root):
 
     assert assets.logo_path() is not None, "test requires the committed logo"
 
+    _patch_user_state(monkeypatch, tmp_path)
     ReportDownloaderApp(root)
 
     image_labels = [
@@ -209,7 +232,8 @@ def test_the_logo_label_holds_a_live_image_reference(root):
     assert image_labels, "no image-bearing label with a live .image reference"
 
 
-def test_the_masthead_title_and_version_labels_carry_the_expected_text(root):
+def test_the_masthead_title_and_version_labels_carry_the_expected_text(
+        root, tmp_path, monkeypatch):
     """The version label's text is asserted exactly against the real widget,
     not just checked for membership among all label texts — a set-membership
     check would still pass a version label mis-typed as e.g. "Version 2" or
@@ -218,6 +242,7 @@ def test_the_masthead_title_and_version_labels_carry_the_expected_text(root):
     from report_downloader import __version__
     from report_downloader.gui import ReportDownloaderApp
 
+    _patch_user_state(monkeypatch, tmp_path)
     ReportDownloaderApp(root)
 
     labels = [w for w in _walk_widgets(root) if isinstance(w, tk.Label)]
@@ -227,3 +252,57 @@ def test_the_masthead_title_and_version_labels_carry_the_expected_text(root):
     version_labels = [w for w in labels if w.cget("text").startswith("Version")]
     assert len(version_labels) == 1, "expected exactly one version label in the masthead"
     assert version_labels[0].cget("text") == f"Version {__version__}"
+
+
+# Pre-existing V2.1 code carried in by this branch's merge, not fixed here:
+# gui.py's log-tag and error-label colours. The palette has no amber or
+# log-red to name them after, and deciding what the log pane should look
+# like is a design change this branch is not making. Recorded as
+# (path relative to the repo root, literal) pairs so an addition of a new,
+# different literal in either file still fails.
+_ALLOWED_HEX_LITERALS = {
+    ("report_downloader/gui.py", "#b07000"),  # warning log-tag foreground
+    ("report_downloader/gui.py", "#a00"),     # error log-tag + error-label foreground
+}
+
+_HEX_LITERAL = re.compile(r"#(?:[0-9a-fA-F]{6}|[0-9a-fA-F]{3})(?![0-9a-fA-F])")
+
+
+def test_no_hex_colour_literal_lives_outside_palette_py():
+    """palette.py's own docstring says it is the one definition of every
+    colour in this app, and that no hex literal belongs anywhere else — but
+    nothing enforced that, which is exactly how scripts/make_downloader_icon.py's
+    SHEET constant retyped palette.PAPER as a bare (255, 255, 255, 255)
+    literal and slipped past review, even though commits edbfbad and
+    51f482f had already swept client_list.py and splash.py for this same
+    issue.
+
+    Walks the AST rather than grepping raw text so that comments explaining
+    a *derived* value in hex (e.g. this same generator's "# #51639e  brand")
+    don't count as literals — only actual string constants do, which is what
+    a colour value has to be to reach a Tk widget.
+    """
+    import ast
+
+    repo_root = Path(__file__).resolve().parent.parent
+    paths = sorted(repo_root.glob("report_downloader/**/*.py")) + \
+        sorted(repo_root.glob("scripts/**/*.py"))
+
+    violations = []
+    for path in paths:
+        rel = path.relative_to(repo_root).as_posix()
+        if rel == "report_downloader/branding/palette.py":
+            continue
+        tree = ast.parse(path.read_text(encoding="utf-8"), filename=str(path))
+        for node in ast.walk(tree):
+            if not (isinstance(node, ast.Constant) and isinstance(node.value, str)):
+                continue
+            for match in _HEX_LITERAL.finditer(node.value):
+                literal = match.group()
+                if (rel, literal) not in _ALLOWED_HEX_LITERALS:
+                    violations.append(f"{rel}:{node.lineno}: {literal!r}")
+
+    assert violations == [], (
+        "hex colour literal(s) found outside palette.py (add the colour to "
+        "palette.py and reference it instead): " + ", ".join(violations)
+    )
