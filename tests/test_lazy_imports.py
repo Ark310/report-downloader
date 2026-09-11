@@ -7,6 +7,9 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from pathlib import Path
+
+_REPO_ROOT = Path(__file__).resolve().parent.parent
 
 
 def _modules_after_importing(target: str) -> set[str]:
@@ -15,13 +18,26 @@ def _modules_after_importing(target: str) -> set[str]:
     A subprocess, not importlib.reload: pytest has already imported half the
     package by the time this test runs, so an in-process check would pass
     regardless of what gui.py does.
+
+    cwd is pinned to the repo root: pytest inserts the repo root into
+    sys.path itself, but a bare subprocess resolves `import
+    report_downloader...` from its own working directory, so without this
+    the test passes or fails depending on where pytest was invoked from
+    rather than on what gui.py imports.
     """
     code = (
         f"import importlib, sys; importlib.import_module({target!r}); "
         "print('\\n'.join(sorted(sys.modules)))"
     )
-    out = subprocess.run([sys.executable, "-c", code], capture_output=True,
-                         text=True, check=True)
+    out = subprocess.run(
+        [sys.executable, "-c", code],
+        cwd=_REPO_ROOT,
+        capture_output=True,
+        text=True,
+    )
+    assert out.returncode == 0, (
+        f"importing {target!r} failed in a clean subprocess:\n{out.stderr}"
+    )
     return set(out.stdout.split())
 
 
