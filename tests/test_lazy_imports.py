@@ -109,3 +109,51 @@ def test_on_start_invokes_the_deferred_run_job_with_a_jobspec(root, tmp_path, mo
 
     assert len(calls) == 1
     assert isinstance(calls[0], JobSpec)
+
+
+def test_on_start_returns_before_the_deferred_imports_when_validation_fails(
+        root, tmp_path, monkeypatch):
+    """The deferred Playwright/openpyxl imports used to run before
+    validate_inputs, on the Tk main thread with no repaint -- so an invalid
+    form paid a multi-second import cost, freezing the window, only to be
+    rejected anyway. Moving the imports past validation means a bad form
+    returns immediately, and never reaches the "Starting browser engine…"
+    status line that only makes sense once a run is actually about to
+    start."""
+    roster_path = tmp_path / "clients.json"
+    monkeypatch.setattr(roster, "roster_path", lambda: roster_path)
+    roster.save_roster([ClientEntry("Acme", True)], roster_path)
+    monkeypatch.setattr(cfg_mod, "default_config_path", lambda: tmp_path / "config.json")
+
+    app = ReportDownloaderApp(root)
+    app.url_var.set("http://example.com/")
+    # username/password left blank -- validate_inputs raises before ever
+    # reaching the deferred imports.
+
+    app._on_start()
+
+    assert app.error_label.cget("text") == "Username is required"
+    assert app.progress_client_label.cget("text") == "Idle"
+    assert app.worker_thread is None
+
+
+def test_on_start_reports_the_roster_load_error_instead_of_tick_at_least_one(
+        root, tmp_path, monkeypatch):
+    """With an unreadable roster, selected_names() is always [], which
+    validate_clients() cannot tell apart from an ordinary empty selection --
+    so without checking the checklist's own load-error state first, Start
+    would answer a broken roster file with "Tick at least one client",
+    asking the user to do something there is no way to do."""
+    roster_path = tmp_path / "clients.json"
+    roster_path.write_text('{"clients": "not-a-list"}', encoding="utf-8")
+    monkeypatch.setattr(roster, "roster_path", lambda: roster_path)
+    monkeypatch.setattr(cfg_mod, "default_config_path", lambda: tmp_path / "config.json")
+
+    app = ReportDownloaderApp(root)
+
+    app._on_start()
+
+    message = app.error_label.cget("text")
+    assert "Tick at least one client" not in message
+    assert str(roster_path) in message
+    assert app.worker_thread is None

@@ -250,14 +250,19 @@ class ReportDownloaderApp:
         self.client_list.reload()
 
     def _on_start(self) -> None:
-        # Imported here, not at module scope: Playwright and openpyxl together
-        # are the slowest imports in the app, and nothing renders until every
-        # module-scope import has finished. Start is the first moment either is
-        # actually needed.
-        from report_downloader.automation import PlaywrightAutomation
-        from report_downloader.worker import JobSpec, run_job
-
         self.error_label.config(text="")
+
+        if self.client_list._load_error is not None:
+            # With an unreadable roster, selected_names() is always [], which
+            # validate_clients() cannot tell apart from an ordinary empty
+            # selection — so without this check, Start would answer a broken
+            # roster file with "Tick at least one client", asking the user to
+            # do something there is no way to do. The roster's own
+            # explanation (already shown in the checklist's banner) is the
+            # message that actually helps.
+            self.error_label.config(text=self.client_list._load_error)
+            return
+
         try:
             clients = validate_inputs(
                 url=self.url_var.get(),
@@ -280,6 +285,19 @@ class ReportDownloaderApp:
         except ValidationError as e:
             self.error_label.config(text=e.message)
             return
+
+        # Imported here, not at module scope: Playwright and openpyxl together
+        # are the slowest imports in the app, and nothing renders until every
+        # module-scope import has finished. Start is the first moment either is
+        # actually needed. Deferred until after validation too, so an invalid
+        # form returns instantly instead of paying this cost only to be
+        # rejected. The status line + update_idletasks() below make sure the
+        # multi-second pause this causes on the happy path is explained on
+        # screen rather than just freezing the window with no feedback.
+        self.progress_client_label.config(text="Starting browser engine…")
+        self.root.update_idletasks()
+        from report_downloader.automation import PlaywrightAutomation
+        from report_downloader.worker import JobSpec, run_job
 
         self._save_config()
         self.stop_flag.clear()
@@ -376,9 +394,7 @@ class ReportDownloaderApp:
         self.root.update()
 
     def _save_log(self) -> None:
-        from tkinter import filedialog
-        from datetime import datetime as _dt
-        default_name = f"report_downloader_{_dt.now():%Y%m%d_%H%M%S}.log"
+        default_name = f"report_downloader_{datetime.now():%Y%m%d_%H%M%S}.log"
         path = filedialog.asksaveasfilename(
             defaultextension=".log",
             initialfile=default_name,
