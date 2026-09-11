@@ -95,9 +95,12 @@ def test_the_spec_resolves_browser_datas_with_correct_directory_names():
 
     assert expected_chromium in targets
     assert expected_headless_shell in targets
-    assert len(targets) == 3, targets
     # winldd has no browsers.json entry, so its revision isn't predictable —
-    # matched by prefix instead of an exact expected value.
+    # matched by prefix instead of an exact expected value. Asserted by
+    # presence, not an exact count: the production guard appends every
+    # winldd-* match and rejects only the empty case, so a machine with two
+    # (leftovers from multiple Playwright installs) still builds correctly,
+    # and this test must not be stricter than the code it's testing.
     assert any(t.startswith("ms-playwright/winldd-") for t in targets), targets
     # Every source path resolved must actually exist on disk: the spec's own
     # missing-directory guard already enforces this, but assert it again here
