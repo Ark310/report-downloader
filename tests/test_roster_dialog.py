@@ -111,6 +111,29 @@ def test_save_writes_the_roster_and_confirms_the_count(root, store):
     assert d.status_label.cget("style") == "Ok.TLabel"
 
 
+def test_save_reports_a_write_failure_instead_of_a_silent_no_op(root, store, monkeypatch):
+    """In a console=False build sys.stderr is None, so an unhandled OSError
+    from roster.save_roster (OneDrive holding the file, antivirus, a roaming
+    profile) would vanish with no traceback anywhere the user could ever see
+    it, and the click would look like it simply did nothing — worse than a
+    silent failure elsewhere, since this dialog's whole confirmation is the
+    '✓ Saved' the click never produces."""
+    d = dialog(root, answers=["Meridian"])
+    d.do_add()
+
+    def failing_save_roster(entries, path=None):
+        raise PermissionError("clients.json.tmp123 is in use by another process")
+
+    monkeypatch.setattr(roster, "save_roster", failing_save_roster)
+
+    d.do_save()
+
+    assert "not written" in d.status_var.get()
+    assert d.status_label.cget("style") == "Error.TLabel"
+    assert d.dirty is True  # the failed save is not mistaken for a real one
+    assert [e.name for e in load_roster(store)] == ["Acme", "Beta"]
+
+
 def test_edits_are_not_written_until_save(root, store):
     d = dialog(root, answers=["Meridian"])
 

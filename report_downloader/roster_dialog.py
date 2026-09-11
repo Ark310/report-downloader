@@ -166,7 +166,18 @@ class RosterDialog(tk.Toplevel):
             # happened — "Save refused" frames it as a response to the click.
             self._error(f"Save refused — {self._load_error}")
             return
-        roster.save_roster(self.entries)
+        try:
+            roster.save_roster(self.entries)
+        except OSError as exc:
+            # In a console=False build sys.stderr is None, so an unhandled
+            # OSError here (OneDrive holding the file, antivirus, a roaming
+            # profile) would vanish silently — no traceback lands anywhere a
+            # user can see. Left `dirty`, so do_close() still asks before
+            # discarding the unsaved edit rather than treating this as a
+            # completed save. Not retried: the user can just click Save
+            # again once whatever was holding the file lets go.
+            self._error(f"Could not save — your changes were not written: {exc}")
+            return
         self.dirty = False
         self._ok(f"✓ Saved — {len(self.entries)} clients")
 

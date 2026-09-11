@@ -168,6 +168,30 @@ def test_bulk_buttons_are_disabled_over_a_corrupt_roster_and_reenabled_after_fix
     assert str(widget.select_none_button["state"]) == "normal"
 
 
+def test_a_save_failure_is_reported_in_the_error_banner(root, store, monkeypatch):
+    """In a console=False build sys.stderr is None, so an unhandled OSError
+    from roster.save_roster (OneDrive holding the file, antivirus, a roaming
+    profile) would otherwise vanish entirely: the checkbox already shows the
+    new state and nothing on screen says the write failed. This widget has
+    no separate 'Saved' confirmation to withhold — ticking IS saving — so
+    the failure has to land in the same error banner reload() already
+    uses."""
+    roster.save_roster([ClientEntry("Acme", False)], store)
+    widget = ClientChecklist(root, on_manage=lambda: None)
+
+    def failing_save_roster(entries, path=None):
+        raise PermissionError("clients.json.tmp123 is in use by another process")
+
+    monkeypatch.setattr(roster, "save_roster", failing_save_roster)
+
+    widget.set_all(True)
+
+    assert "not written" in widget.error_var.get()
+    assert widget._error_label.winfo_manager() == "pack"
+    # The failed write must not be silently accepted as the new truth.
+    assert load_roster(store)[0].included is False
+
+
 def test_set_all_writes_the_roster_exactly_once(root, store, monkeypatch):
     """32 clients ticked by one 'Select all' click must be one save, not 32 —
     save_roster is an atomic temp-file-plus-replace, and doing that per

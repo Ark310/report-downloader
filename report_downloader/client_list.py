@@ -116,17 +116,14 @@ class ClientChecklist(ttk.LabelFrame):
         self._load_error records that for _sync_and_save() to check, and
         _update_bulk_buttons() reflects it in the two buttons' enabled state.
         """
-        self.error_var.set("")
-        self._error_label.pack_forget()
+        self._hide_error()
         self._load_error = None
         try:
             self._entries = roster.load_roster()
         except roster.RosterFileUnreadable as exc:
             self._entries = []
             self._load_error = str(exc)
-            self.error_var.set(str(exc))
-            self._error_label.pack(fill="x", padx=palette.SNUG,
-                                   pady=(0, palette.TIGHT), before=self._body)
+            self._show_error(str(exc))
         self._rebuild()
         self._update_bulk_buttons()
 
@@ -171,8 +168,35 @@ class ClientChecklist(ttk.LabelFrame):
             return
         for entry, var in zip(self._entries, self._vars):
             entry.included = bool(var.get())
-        roster.save_roster(self._entries)
+        # The checkbox already shows the new state by the time this runs
+        # (the write trace that reaches here fires after the BooleanVar is
+        # set), so the count is kept in step with what's on screen whether
+        # or not the save below actually lands on disk.
         self._update_count()
+        try:
+            roster.save_roster(self._entries)
+        except OSError as exc:
+            # In a console=False build sys.stderr is None, so an unhandled
+            # OSError here (OneDrive holding the file, antivirus, a roaming
+            # profile) would vanish silently: the checkbox already shows the
+            # new state and nothing on screen says the write failed. This is
+            # the checklist's only save path and it has no separate "Saved"
+            # confirmation to withhold the way RosterDialog does — the error
+            # banner is the only way this widget can say the tick didn't
+            # stick. Not retried: the user can just try the click again.
+            self._show_error(f"Could not save — your change was not written: {exc}")
+            return
+        self._hide_error()
+
+    def _show_error(self, message: str) -> None:
+        self.error_var.set(message)
+        if self._error_label.winfo_manager() != "pack":
+            self._error_label.pack(fill="x", padx=palette.SNUG,
+                                   pady=(0, palette.TIGHT), before=self._body)
+
+    def _hide_error(self) -> None:
+        self.error_var.set("")
+        self._error_label.pack_forget()
 
     def _update_bulk_buttons(self) -> None:
         state = "disabled" if self._load_error is not None else "normal"
