@@ -51,3 +51,56 @@ def test_playwright_still_names_the_revisions_the_spec_expects():
         (package / "driver" / "package" / "browsers.json").read_text(encoding="utf-8"))
     names = {b["name"] for b in manifest["browsers"]}
     assert {"chromium", "chromium-headless-shell"} <= names
+
+
+class _FakeAnalysis:
+    """Stands in for PyInstaller's Analysis(): the spec only reads back the
+    attributes it assigns to PYZ()/EXE() afterward, so those can be blank."""
+
+    def __init__(self, *args, **kwargs):
+        self.datas = kwargs.get("datas", [])
+        self.pure = []
+        self.zipped_data = []
+        self.scripts = []
+        self.binaries = []
+        self.zipfiles = []
+
+
+def test_the_spec_resolves_browser_datas_with_correct_directory_names():
+    """Executes the spec's actual resolution logic, rather than asserting on
+    its source text. A swapped hyphen/underscore or a wrong dict key would
+    pass every other test in this file while still shipping a directory
+    Playwright's driver cannot find at runtime — this is the one that would
+    have caught it.
+    """
+    namespace = {
+        "Analysis": _FakeAnalysis,
+        "PYZ": lambda *args, **kwargs: None,
+        "EXE": lambda *args, **kwargs: None,
+    }
+    exec(SPEC.read_text(encoding="utf-8"), namespace)
+
+    browser_datas = namespace["browser_datas"]
+    targets = [target for _source, target in browser_datas]
+
+    package = Path(importlib.util.find_spec("playwright").origin).parent
+    manifest = json.loads(
+        (package / "driver" / "package" / "browsers.json").read_text(encoding="utf-8"))
+    revisions = {b["name"]: b["revision"] for b in manifest["browsers"]}
+
+    expected_chromium = f"ms-playwright/chromium-{revisions['chromium']}"
+    expected_headless_shell = (
+        f"ms-playwright/chromium_headless_shell-{revisions['chromium-headless-shell']}"
+    )
+
+    assert expected_chromium in targets
+    assert expected_headless_shell in targets
+    assert len(targets) == 3, targets
+    # winldd has no browsers.json entry, so its revision isn't predictable —
+    # matched by prefix instead of an exact expected value.
+    assert any(t.startswith("ms-playwright/winldd-") for t in targets), targets
+    # Every source path resolved must actually exist on disk: the spec's own
+    # missing-directory guard already enforces this, but assert it again here
+    # so a future refactor that skips the guard fails this test too.
+    for source, _target in browser_datas:
+        assert Path(source).is_dir(), source

@@ -26,14 +26,39 @@ _manifest = json.loads(
     (_package / "driver" / "package" / "browsers.json").read_text(encoding="utf-8"))
 _revisions = {b["name"]: b["revision"] for b in _manifest["browsers"]}
 
+
+def _revision(key):
+    # .get(), not [], so a Playwright upgrade that renames or drops a key
+    # fails with a named, actionable SystemExit instead of a bare KeyError
+    # traceback mid-build.
+    value = _revisions.get(key)
+    if value is None:
+        raise SystemExit(
+            f"build.spec: Playwright's browsers.json has no '{key}' entry.\n"
+            f"The installed playwright package likely changed its manifest "
+            f"format. Check the version pinned in requirements.txt and update "
+            f"build.spec's lookup keys to match."
+        )
+    return value
+
+
 # browsers.json spells it with hyphens; the on-disk directory uses underscores.
 _wanted = [
-    f"chromium-{_revisions['chromium']}",
-    f"chromium_headless_shell-{_revisions['chromium-headless-shell']}",
+    f"chromium-{_revision('chromium')}",
+    f"chromium_headless_shell-{_revision('chromium-headless-shell')}",
 ]
 # winldd is how Playwright reports a missing DLL dependency on Windows. It is
-# 260 KB and has no entry in browsers.json, so it is matched by name.
-_wanted += sorted(p.name for p in PLAYWRIGHT_DIR.glob("winldd-*"))
+# 260 KB and has no entry in browsers.json, so it is matched by name — and
+# because nothing guarantees the glob matches, a zero-result glob is itself a
+# missing-directory failure, not silent success.
+_winldd_dirs = sorted(p.name for p in PLAYWRIGHT_DIR.glob("winldd-*"))
+if not _winldd_dirs:
+    raise SystemExit(
+        f"build.spec: no winldd-* directory found under {PLAYWRIGHT_DIR}.\n"
+        f"Run `python -m playwright install chromium` and rebuild — bundling "
+        f"without it produces an exe that cannot launch a browser."
+    )
+_wanted += _winldd_dirs
 
 browser_datas = []
 for _name in _wanted:
