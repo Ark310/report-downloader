@@ -136,6 +136,38 @@ def test_a_single_checkbox_toggle_saves_immediately_and_only_once(root, store, m
     assert load_roster(store)[0].included is True
 
 
+def test_set_all_does_not_touch_a_corrupt_roster_file(root, store):
+    """This is the data-loss bug: reload() left Select all/Select none live
+    over an unreadable roster, so a single click on either reached
+    roster.save_roster([]) and overwrote the file load_roster() had just
+    refused to touch, destroying every hand-curated entry in it. Assert on
+    the file's actual bytes rather than a mocked call count — the point is
+    that nothing at all reached disk, not just that a particular function
+    wasn't called."""
+    corrupt = '{"clients": [{"name": "Fabrikam"}, {"name": "Northwind"},]}'
+    store.write_text(corrupt, encoding="utf-8")
+    widget = ClientChecklist(root, on_manage=lambda: None)
+
+    widget.set_all(True)
+    widget.set_all(False)
+
+    assert store.read_text(encoding="utf-8") == corrupt
+
+
+def test_bulk_buttons_are_disabled_over_a_corrupt_roster_and_reenabled_after_fix(root, store):
+    store.write_text('{"clients": "not-a-list"}', encoding="utf-8")
+    widget = ClientChecklist(root, on_manage=lambda: None)
+
+    assert str(widget.select_all_button["state"]) == "disabled"
+    assert str(widget.select_none_button["state"]) == "disabled"
+
+    roster.save_roster([ClientEntry("Acme")], store)
+    widget.reload()
+
+    assert str(widget.select_all_button["state"]) == "normal"
+    assert str(widget.select_none_button["state"]) == "normal"
+
+
 def test_set_all_writes_the_roster_exactly_once(root, store, monkeypatch):
     """32 clients ticked by one 'Select all' click must be one save, not 32 —
     save_roster is an atomic temp-file-plus-replace, and doing that per

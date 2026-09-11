@@ -24,6 +24,10 @@ class ClientChecklist(ttk.LabelFrame):
         self._on_manage = on_manage
         self._entries: list[roster.ClientEntry] = []
         self._vars: list[tk.BooleanVar] = []
+        # Set by reload() when the roster file exists but load_roster()
+        # refuses to parse it. While this is set, _sync_and_save() must not
+        # reach roster.save_roster() — see the module and reload() docs.
+        self._load_error: str | None = None
         # Set while a bulk operation (set_all) is in flight, so the per-var
         # write trace does not fire one save per checkbox — 32 saves for one
         # "Select all" click, each a temp-file create/write/replace since
@@ -68,11 +72,12 @@ class ClientChecklist(ttk.LabelFrame):
 
         controls = ttk.Frame(self)
         controls.pack(fill="x", padx=palette.SNUG, pady=(0, palette.SNUG))
-        ttk.Button(controls, text="Select all",
-                   command=lambda: self.set_all(True)).pack(side="left")
-        ttk.Button(controls, text="Select none",
-                   command=lambda: self.set_all(False)).pack(side="left",
-                                                             padx=(palette.SNUG, 0))
+        self.select_all_button = ttk.Button(controls, text="Select all",
+                                            command=lambda: self.set_all(True))
+        self.select_all_button.pack(side="left")
+        self.select_none_button = ttk.Button(controls, text="Select none",
+                                             command=lambda: self.set_all(False))
+        self.select_none_button.pack(side="left", padx=(palette.SNUG, 0))
         self.manage_button = ttk.Button(controls, text="Manage clients…",
                                         command=self._on_manage)
         self.manage_button.pack(side="left", padx=(palette.ROOMY, 0))
@@ -102,17 +107,28 @@ class ClientChecklist(ttk.LabelFrame):
         empty, and roster.py's own explanation (which names the path, says
         what is wrong, and confirms nothing was overwritten) is shown in the
         widget where the user can actually read it.
+
+        The same failure also has to stop **Select all** / **Select none**
+        from reaching roster.save_roster(): those buttons are the only save
+        path this widget has (there is no separate Save button to lock, the
+        way RosterDialog has), and saving an empty in-memory list would
+        overwrite the very file load_roster() just refused to destroy.
+        self._load_error records that for _sync_and_save() to check, and
+        _update_bulk_buttons() reflects it in the two buttons' enabled state.
         """
         self.error_var.set("")
         self._error_label.pack_forget()
+        self._load_error = None
         try:
             self._entries = roster.load_roster()
         except roster.RosterFileUnreadable as exc:
             self._entries = []
+            self._load_error = str(exc)
             self.error_var.set(str(exc))
             self._error_label.pack(fill="x", padx=palette.SNUG,
                                    pady=(0, palette.TIGHT), before=self._body)
         self._rebuild()
+        self._update_bulk_buttons()
 
     def set_all(self, included: bool) -> None:
         self._suspend_save = True
@@ -146,10 +162,22 @@ class ClientChecklist(ttk.LabelFrame):
         self._sync_and_save()
 
     def _sync_and_save(self) -> None:
+        # Load-bearing: while the roster failed to load, self._entries is
+        # always [], so this loop and save would just be a no-op write of an
+        # empty roster — but it is precisely that write which would destroy
+        # the unreadable file for good, so it is refused explicitly rather
+        # than relying on there being nothing to sync.
+        if self._load_error is not None:
+            return
         for entry, var in zip(self._entries, self._vars):
             entry.included = bool(var.get())
         roster.save_roster(self._entries)
         self._update_count()
+
+    def _update_bulk_buttons(self) -> None:
+        state = "disabled" if self._load_error is not None else "normal"
+        self.select_all_button.configure(state=state)
+        self.select_none_button.configure(state=state)
 
     def _update_count(self) -> None:
         self.count_var.set(
