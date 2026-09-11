@@ -8,7 +8,6 @@ from datetime import date
 from pathlib import Path
 from typing import TYPE_CHECKING, Dict, List, Protocol
 
-from report_downloader.billing import BillingRow, extract_billing_data, write_billing_csv
 from report_downloader.events import (
     LogEvent,
     LogLevel,
@@ -192,6 +191,15 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
 
                         # After the client loop: generate billing CSV for Total Effort
                         if report.download_excel:
+                            # Imported here, not at module scope: openpyxl is a
+                            # heavy import and only this branch needs it, so the
+                            # GUI does not wait on it to start.
+                            from report_downloader.billing import (
+                                BillingRow,
+                                extract_billing_data,
+                                write_billing_csv,
+                            )
+
                             log("Extracting billing data from Excel files...")
                             billing_rows: List[BillingRow] = []
                             for client in spec.clients:

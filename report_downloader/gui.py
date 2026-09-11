@@ -12,7 +12,6 @@ from tkcalendar import DateEntry
 
 from report_downloader import __version__
 from report_downloader import config as cfg_mod
-from report_downloader.automation import PlaywrightAutomation
 from report_downloader.branding import assets, palette
 from report_downloader.client_list import ClientChecklist
 from report_downloader.events import (
@@ -23,7 +22,6 @@ from report_downloader.events import (
     drain,
 )
 from report_downloader.validators import ValidationError, parse_reports, validate_inputs
-from report_downloader.worker import JobSpec, run_job
 
 
 def _previous_month_range(today: date) -> tuple[date, date]:
@@ -252,6 +250,13 @@ class ReportDownloaderApp:
         self.client_list.reload()
 
     def _on_start(self) -> None:
+        # Imported here, not at module scope: Playwright and openpyxl together
+        # are the slowest imports in the app, and nothing renders until every
+        # module-scope import has finished. Start is the first moment either is
+        # actually needed.
+        from report_downloader.automation import PlaywrightAutomation
+        from report_downloader.worker import JobSpec, run_job
+
         self.error_label.config(text="")
         try:
             clients = validate_inputs(
