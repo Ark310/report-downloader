@@ -12,6 +12,7 @@ from tkcalendar import DateEntry
 
 from report_downloader import __version__
 from report_downloader import config as cfg_mod
+from report_downloader import folders
 from report_downloader.branding import assets, palette
 from report_downloader.client_list import ClientChecklist
 from report_downloader.events import (
@@ -22,6 +23,35 @@ from report_downloader.events import (
     drain,
 )
 from report_downloader.validators import ValidationError, parse_reports, validate_inputs
+
+
+# Room the window manager takes that winfo_screenheight() still reports as
+# screen: the title bar plus the taskbar. Measured on the 1289x859 display
+# this was reported broken on, where a hard-coded 780-tall window left the
+# Start button permanently below the bottom edge with no way to reach it.
+SCREEN_CHROME_PX = 80
+
+# Floors, so a misreported or genuinely tiny screen yields a window that is
+# still usable. Overflow is the scrollbar's job, not the geometry's.
+MIN_WINDOW_W = 640
+MIN_WINDOW_H = 420
+
+DEFAULT_WINDOW_W = 820
+DEFAULT_WINDOW_H = 780
+
+
+def fit_to_screen(
+    desired_w: int, desired_h: int, *, screen_w: int, screen_h: int
+) -> tuple[int, int]:
+    """Shrink a desired window size to what the screen can actually show.
+
+    Pure arithmetic so the rule is testable without a display. Height is the
+    one that bites — the form is tall and laptop screens are short — but the
+    same clamp applies to width for completeness.
+    """
+    width = min(desired_w, max(MIN_WINDOW_W, screen_w - SCREEN_CHROME_PX))
+    height = min(desired_h, max(MIN_WINDOW_H, screen_h - SCREEN_CHROME_PX))
+    return max(width, MIN_WINDOW_W), max(height, MIN_WINDOW_H)
 
 
 def _previous_month_range(today: date) -> tuple[date, date]:
@@ -35,7 +65,13 @@ class ReportDownloaderApp:
     def __init__(self, root: tk.Tk) -> None:
         self.root = root
         root.title(f"Report Downloader v{__version__}")
-        root.geometry("820x780")
+        width, height = fit_to_screen(
+            DEFAULT_WINDOW_W, DEFAULT_WINDOW_H,
+            screen_w=root.winfo_screenwidth(),
+            screen_h=root.winfo_screenheight(),
+        )
+        root.geometry(f"{width}x{height}")
+        root.minsize(MIN_WINDOW_W, MIN_WINDOW_H)
 
         self.events: queue.Queue = queue.Queue()
         self.stop_flag = threading.Event()
@@ -44,6 +80,65 @@ class ReportDownloaderApp:
         self._build_ui()
         self._load_config()
         self._poll_events()
+
+    def _build_scroll_region(self) -> ttk.Frame:
+        """Put the form in a scrollable canvas and return the frame to fill.
+
+        The form is taller than a laptop screen. Before this it was packed
+        straight into the root at a fixed 780px, so on a short display the
+        Start button sat below the bottom edge with no way to reach it — the
+        app could be configured but not run.
+
+        The masthead is deliberately NOT inside this canvas: branding stays
+        pinned while the form scrolls under it.
+        """
+        holder = ttk.Frame(self.root)
+        holder.pack(fill="both", expand=True)
+
+        self.form_canvas = tk.Canvas(holder, highlightthickness=0,
+                                     bg=palette.PAPER)
+        scroll = ttk.Scrollbar(holder, orient="vertical",
+                               command=self.form_canvas.yview)
+        self.form_canvas.configure(yscrollcommand=scroll.set)
+        self.form_canvas.pack(side="left", fill="both", expand=True)
+        scroll.pack(side="right", fill="y")
+
+        inner = ttk.Frame(self.form_canvas, padding=10)
+        self._form_window = self.form_canvas.create_window(
+            (0, 0), window=inner, anchor="nw")
+
+        inner.bind(
+            "<Configure>",
+            lambda e: self.form_canvas.configure(
+                scrollregion=self.form_canvas.bbox("all")),
+        )
+        # Without this the form keeps its requested width and sits in a narrow
+        # column against the left edge of a wider canvas.
+        self.form_canvas.bind(
+            "<Configure>",
+            lambda e: self.form_canvas.itemconfigure(self._form_window,
+                                                     width=e.width),
+        )
+        # bind_all, not bind: the pointer is almost always over a child widget
+        # (an entry, the log pane) rather than the canvas itself, and a wheel
+        # event delivered to a child never reaches the canvas.
+        self.root.bind_all("<MouseWheel>", self._on_mousewheel)
+        return inner
+
+    def _on_mousewheel(self, event: tk.Event) -> None:
+        """Scroll the form, unless the pointer is over a widget that scrolls
+        itself — the log pane and the client checklist have their own views
+        and stealing their wheel events would make them unusable."""
+        widget = self.root.winfo_containing(event.x_root, event.y_root)
+        while widget is not None:
+            if isinstance(widget, (tk.Text, tk.Listbox)) or widget is getattr(
+                self, "_client_list_canvas", None
+            ):
+                return
+            if widget is self.form_canvas:
+                break
+            widget = getattr(widget, "master", None)
+        self.form_canvas.yview_scroll(-event.delta // 120, "units")
 
     def _build_masthead(self) -> None:
         """A light header with the logo, product name and version.
@@ -55,6 +150,9 @@ class ReportDownloaderApp:
         """
         bar = tk.Frame(self.root, bg=palette.HEADER_BG)
         bar.pack(fill="x", side="top")
+        # Held so the layout tests can assert the masthead is NOT inside the
+        # scrolling canvas — the branding stays pinned while the form scrolls.
+        self.masthead = bar
 
         inner = tk.Frame(bar, bg=palette.HEADER_BG)
         inner.pack(fill="x", padx=palette.LOOSE, pady=palette.ROOMY)
@@ -88,8 +186,7 @@ class ReportDownloaderApp:
     def _build_ui(self) -> None:
         self._build_masthead()
         pad = {"padx": palette.SNUG, "pady": palette.TIGHT}
-        frm = ttk.Frame(self.root)
-        frm.pack(fill="both", expand=True, padx=10, pady=10)
+        frm = self._build_scroll_region()
         frm.columnconfigure(1, weight=1)
 
         row = 0
@@ -145,13 +242,39 @@ class ReportDownloaderApp:
         loc_frame.columnconfigure(1, weight=1)
         row += 1
 
+        # --- auto-create ---
+        # One folder picked here creates all four below, so starting a new
+        # reporting month is one click instead of four Browse dialogs.
+        self.output_parent_var = tk.StringVar()
+        ttk.Label(loc_frame, text="Create folders in:").grid(
+            row=0, column=0, sticky="e", **pad)
+        ttk.Entry(loc_frame, textvariable=self.output_parent_var).grid(
+            row=0, column=1, sticky="we", **pad)
+        ttk.Button(
+            loc_frame, text="Choose folder…",
+            command=self._on_choose_output_parent,
+        ).grid(row=0, column=2, **pad)
+
+        self.folder_status_var = tk.StringVar(value="")
+        self.folder_status_label = ttk.Label(
+            loc_frame, textvariable=self.folder_status_var, style="Muted.TLabel")
+        self.folder_status_label.grid(row=1, column=1, columnspan=2,
+                                      sticky="w", padx=palette.SNUG)
+        self.folder_status_label.bind(
+            "<Configure>",
+            lambda e: self.folder_status_label.configure(wraplength=e.width),
+        )
+        ttk.Separator(loc_frame, orient="horizontal").grid(
+            row=2, column=0, columnspan=3, sticky="we", pady=palette.SNUG)
+
         folder_rows = [
             ("Total Effort PDF:",   "output_effort_pdf_var"),
             ("Total Effort Excel:", "output_effort_excel_var"),
             ("Momentum:",           "output_momentum_var"),
             ("Billing output:",     "output_billing_var"),
         ]
-        for loc_row, (label_text, var_name) in enumerate(folder_rows):
+        for offset, (label_text, var_name) in enumerate(folder_rows):
+            loc_row = offset + 3
             setattr(self, var_name, tk.StringVar())
             var = getattr(self, var_name)
             ttk.Label(loc_frame, text=label_text).grid(row=loc_row, column=0, sticky="e", **pad)
@@ -235,6 +358,45 @@ class ReportDownloaderApp:
                 output_folder_billing=self.output_billing_var.get(),
             )
         )
+
+    def _on_choose_output_parent(self) -> None:
+        """Create the four save locations inside a folder the user picks.
+
+        Overwrites whatever the four fields held: picking a parent is an
+        instruction, not a suggestion. Existing folders are reused, so
+        re-picking the same month is safe and keeps last month's files.
+
+        A failure leaves every field untouched and says why — the alternative
+        is the user pressing Start against four blank paths with no idea the
+        creation silently did nothing.
+        """
+        chosen = filedialog.askdirectory(
+            initialdir=self.output_parent_var.get() or str(Path.home()))
+        if not chosen:
+            return
+
+        try:
+            created = folders.create_output_folders(chosen)
+        except folders.FolderCreationFailed as exc:
+            self.folder_status_label.configure(style="Error.TLabel")
+            self.folder_status_var.set(str(exc))
+            return
+
+        self.output_parent_var.set(chosen)
+        for var, path in zip(
+            (
+                self.output_effort_pdf_var,
+                self.output_effort_excel_var,
+                self.output_momentum_var,
+                self.output_billing_var,
+            ),
+            created,
+        ):
+            var.set(str(path))
+
+        self.folder_status_label.configure(style="Ok.TLabel")
+        self.folder_status_var.set(
+            f"✓ Ready — {len(created)} folders created or reused in {chosen}")
 
     def _browse_for(self, var: tk.StringVar) -> None:
         folder = filedialog.askdirectory(initialdir=var.get() or str(Path.home()))

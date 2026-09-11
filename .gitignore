@@ -13,3 +13,6 @@ run_*.log
 scripts/probe_output/
 .superpowers/
 .claude/worktrees/
+
+# Built executables — huge, and reproducible from source via BUILD.md
+*.exe
