@@ -18,7 +18,7 @@ python -m report_downloader.main
 
 1. **Site URL** — pre-filled with `http://reports.contoso.example/`
 2. **Username / Password** — your credentials. Tick *Remember credentials* to save them DPAPI-encrypted for next time.
-3. **Clients** — comma-separated, e.g. `Fabrikam, Northwind, Tailspin Toys`. One PDF is produced per client **per selected report**.
+3. **Clients** — a scrollable checklist of your client roster. Tick the clients to run this time; **Select all** / **Select none** toggle every row at once, and a live "N of M selected" count sits to the right. **Manage clients…** opens a dialog to add, rename or remove clients — see [Client roster](#client-roster) below. One PDF is produced per client **per selected report**.
 4. **Reports** — tick which reports to run:
    - **Total Effort** (Client Time Dashboard V5) — the V1 report
    - **Momentum** (Client Momentum Dashboard V4) — the V2 addition
@@ -36,6 +36,31 @@ python -m report_downloader.main
 8. Click **Start**.
 
 The progress log shows each step. **Copy log** copies the whole log to clipboard; **Save log…** writes it to a file. Both are useful for support.
+
+## Client roster
+
+The Clients checklist is backed by a roster file at
+`%LOCALAPPDATA%\ReportDownloader\clients.json`, next to `config.json`. On
+first run it seeds itself with 32 known clients; every tick and untick in
+the main checklist saves immediately — there's no separate "last selection"
+to lose track of, so whatever is ticked when you close the app is what's
+ticked when you reopen it.
+
+**Manage clients…** opens a dialog to add, rename or remove clients. Add
+and rename confirm inline in the dialog; **Remove** asks in a popup first,
+since it destroys a name that exists nowhere else. Edits there are staged
+until you click the dialog's own **Save**.
+
+If `clients.json` exists but can't be parsed (for example, it was hand-edited
+into invalid JSON), the app does not silently reseed or discard it: the
+checklist shows the problem and the file's path inline, and **Select all**
+and **Select none** are disabled. The Manage dialog still opens, but its
+**Save** stays enabled and refuses when clicked, showing "Save refused —
+…" with the same reason in the dialog's own status line. Either way, you
+have to fix or move the file yourself and reopen the app before edits can be
+saved again. That refusal is deliberate — the alternative is a single stray
+comma silently wiping out every client you've added or unticked since the
+roster's first run.
 
 ## Filename format
 
@@ -106,6 +131,7 @@ If something goes wrong:
 report_downloader/
 ├── main.py                 # entry point — launches the GUI
 ├── gui.py                  # Tkinter window, validation, log pane, progress bar
+├── splash.py               # branded startup splash, shown while the window is built
 ├── worker.py               # background thread; per-client loop; disconnect-on-finally
 ├── automation/
 │   ├── __init__.py         # PlaywrightAutomation — the Protocol that worker drives
@@ -113,14 +139,20 @@ report_downloader/
 │   ├── report.py           # navigate to the report list, open Client Time Dashboard V5
 │   ├── filters.py          # client filter (bootstrap-select), date pickers
 │   └── download.py         # Execute + wait + Results dropdown + PDF/Excel capture
+├── branding/
+│   ├── palette.py          # the one definition of every colour, spacing unit and font
+│   └── assets.py           # logo/icon resolution — works from source and from a bundle
 ├── billing.py              # Excel "Billable Distribution" extraction + Litware billing CSV writer
 ├── config.py               # DPAPI-encrypted credential persistence
+├── roster.py               # client roster: seed, load, save, add/rename/remove
+├── client_list.py          # the main window's client checklist, backed by roster.py
+├── roster_dialog.py        # the "Manage clients…" add/rename/remove dialog
 ├── naming.py               # filename builder with collision suffixing
 ├── events.py               # LogEvent / ProgressEvent / SummaryEvent + StopRequested
 └── validators.py           # GUI input validation (pure functions)
 
-tests/                      # 110 unit tests
-scripts/                    # diagnostic probes against the live site
+tests/                      # 225 unit tests
+scripts/                    # diagnostic probes against the live site, and the icon generator
 docs/superpowers/           # original design spec + implementation plan
 ```
 
