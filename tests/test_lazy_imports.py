@@ -7,7 +7,15 @@ from __future__ import annotations
 
 import subprocess
 import sys
+from datetime import date
 from pathlib import Path
+from unittest.mock import patch
+
+from report_downloader import config as cfg_mod
+from report_downloader import roster
+from report_downloader.gui import ReportDownloaderApp
+from report_downloader.roster import ClientEntry
+from report_downloader.worker import JobSpec
 
 _REPO_ROOT = Path(__file__).resolve().parent.parent
 
@@ -54,10 +62,50 @@ def test_importing_the_worker_does_not_import_openpyxl():
     assert "openpyxl" not in _modules_after_importing("report_downloader.worker")
 
 
-def test_the_gui_still_constructs_with_the_deferred_imports(root):
-    """Deferring the imports out of module scope must not break construction:
-    every name gui.py uses at class-definition or __init__ time still has to
-    be in scope."""
-    from report_downloader.gui import ReportDownloaderApp
+def test_on_start_invokes_the_deferred_run_job_with_a_jobspec(root, tmp_path, monkeypatch):
+    """_on_start is the Start button -- the app's primary action -- and it is
+    where this task's three deferred imports (PlaywrightAutomation, JobSpec,
+    run_job) actually get used. Construction alone never touches any of the
+    three, so a construction-only test cannot fail when the deferral breaks:
+    an import that lands after its first use fails only at runtime, only
+    when a user presses Start, and the rest of the suite stays green. This
+    test drives _on_start directly instead.
 
-    ReportDownloaderApp(root)
+    `from X import Y` inside a function does a fresh attribute lookup on the
+    already-imported module each call, so patching the module attribute
+    before calling _on_start is picked up by the deferred import.
+    """
+    roster_path = tmp_path / "clients.json"
+    monkeypatch.setattr(roster, "roster_path", lambda: roster_path)
+    roster.save_roster([ClientEntry("Acme", True)], roster_path)
+    monkeypatch.setattr(cfg_mod, "default_config_path", lambda: tmp_path / "config.json")
+
+    app = ReportDownloaderApp(root)
+    app.url_var.set("http://example.com/")
+    app.username_var.set("a-user")
+    app.password_var.set("a-password")
+    app.start_picker.set_date(date(2026, 1, 1))
+    app.end_picker.set_date(date(2026, 1, 31))
+    for var_name in (
+        "output_effort_pdf_var", "output_effort_excel_var",
+        "output_momentum_var", "output_billing_var",
+    ):
+        getattr(app, var_name).set(str(tmp_path))
+
+    calls: list[JobSpec] = []
+
+    def fake_run_job(spec, auto, events, stop_flag) -> None:
+        calls.append(spec)
+
+    with patch("report_downloader.automation.PlaywrightAutomation"), \
+         patch("report_downloader.worker.run_job", fake_run_job):
+        app._on_start()
+        thread = app.worker_thread
+        assert thread is not None, "Start did not spawn a worker thread"
+        # Bounded: fake_run_job returns immediately, so this never waits the
+        # full timeout on success, and can't hang the suite on failure.
+        thread.join(timeout=2)
+        assert not thread.is_alive(), "worker thread did not finish within the timeout"
+
+    assert len(calls) == 1
+    assert isinstance(calls[0], JobSpec)
