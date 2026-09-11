@@ -6,6 +6,8 @@ import json
 import re
 from pathlib import Path
 
+import pytest
+
 SPEC = Path(__file__).resolve().parent.parent / "build.spec"
 
 
@@ -66,27 +68,69 @@ class _FakeAnalysis:
         self.zipfiles = []
 
 
-def test_the_spec_resolves_browser_datas_with_correct_directory_names():
+def _real_playwright_revisions() -> dict[str, str]:
+    package = Path(importlib.util.find_spec("playwright").origin).parent
+    manifest = json.loads(
+        (package / "driver" / "package" / "browsers.json").read_text(encoding="utf-8"))
+    return {b["name"]: b["revision"] for b in manifest["browsers"]}
+
+
+def _fake_ms_playwright(tmp_path: Path, *, with_winldd: bool) -> tuple[Path, dict[str, str]]:
+    """A fake %USERPROFILE%\\AppData\\Local\\ms-playwright, with directories
+    named exactly as build.spec will look for them.
+
+    The revisions come from the real, installed playwright package's own
+    browsers.json — the same source build.spec itself resolves against —
+    so this fake tree matches whatever Playwright version is pinned in
+    requirements.txt without hardcoding a revision number here that would
+    drift from it.
+    """
+    revisions = _real_playwright_revisions()
+    ms_playwright = tmp_path / "AppData" / "Local" / "ms-playwright"
+    ms_playwright.mkdir(parents=True)
+    (ms_playwright / f"chromium-{revisions['chromium']}").mkdir()
+    (ms_playwright / f"chromium_headless_shell-{revisions['chromium-headless-shell']}").mkdir()
+    if with_winldd:
+        # winldd has no browsers.json entry, so its real revision isn't
+        # knowable here — any name matching the winldd-* glob the spec uses
+        # is sufficient.
+        (ms_playwright / "winldd-1007").mkdir()
+    return ms_playwright, revisions
+
+
+def _exec_spec(namespace: dict | None = None) -> dict:
+    namespace = {
+        "Analysis": _FakeAnalysis,
+        "PYZ": lambda *args, **kwargs: None,
+        "EXE": lambda *args, **kwargs: None,
+        **(namespace or {}),
+    }
+    exec(SPEC.read_text(encoding="utf-8"), namespace)
+    return namespace
+
+
+def test_the_spec_resolves_browser_datas_with_correct_directory_names(tmp_path, monkeypatch):
     """Executes the spec's actual resolution logic, rather than asserting on
     its source text. A swapped hyphen/underscore or a wrong dict key would
     pass every other test in this file while still shipping a directory
     Playwright's driver cannot find at runtime — this is the one that would
     have caught it.
+
+    Runs against a FAKE ms-playwright tree under tmp_path rather than the
+    real one: the spec's own missing-directory guard (SystemExit) means this
+    test used to require `playwright install chromium` to have actually
+    downloaded the browser BINARIES, not just the pip package — so it failed
+    on any fresh clone that hadn't run that install step. Building the fake
+    tree from Playwright's own browsers.json keeps the test honest about the
+    real resolution logic without that machine dependency.
     """
-    namespace = {
-        "Analysis": _FakeAnalysis,
-        "PYZ": lambda *args, **kwargs: None,
-        "EXE": lambda *args, **kwargs: None,
-    }
-    exec(SPEC.read_text(encoding="utf-8"), namespace)
+    _ms_playwright, revisions = _fake_ms_playwright(tmp_path, with_winldd=True)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+    namespace = _exec_spec()
 
     browser_datas = namespace["browser_datas"]
     targets = [target for _source, target in browser_datas]
-
-    package = Path(importlib.util.find_spec("playwright").origin).parent
-    manifest = json.loads(
-        (package / "driver" / "package" / "browsers.json").read_text(encoding="utf-8"))
-    revisions = {b["name"]: b["revision"] for b in manifest["browsers"]}
 
     expected_chromium = f"ms-playwright/chromium-{revisions['chromium']}"
     expected_headless_shell = (
@@ -107,3 +151,17 @@ def test_the_spec_resolves_browser_datas_with_correct_directory_names():
     # so a future refactor that skips the guard fails this test too.
     for source, _target in browser_datas:
         assert Path(source).is_dir(), source
+
+
+def test_the_spec_still_raises_when_a_wanted_browser_directory_is_missing(tmp_path, monkeypatch):
+    """The behaviour the fake tree above must not paper over: a build.spec
+    run against a machine missing a browser directory (winldd here) has to
+    fail loudly at build time with SystemExit, not produce an exe that looks
+    fine and cannot launch a browser. Points USERPROFILE at a tmp_path whose
+    ms-playwright directory exists but is missing winldd-*, which the spec
+    checks first."""
+    _fake_ms_playwright(tmp_path, with_winldd=False)
+    monkeypatch.setenv("USERPROFILE", str(tmp_path))
+
+    with pytest.raises(SystemExit, match="winldd"):
+        _exec_spec()
