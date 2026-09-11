@@ -36,9 +36,23 @@ hex values into it) and writes `assets/report_downloader.ico`.
 
 ## Build
 
+**Build from the activated venv, not a system Python.** `requirements.txt`
+pins `pyinstaller==6.11.1` for a reason: PyInstaller ships its own bootloader
+executables, and a different version's *windowed* bootloader can produce an
+exe that builds cleanly, reports success, and then dies on launch with
+`Bootloader did not set sys._pyinstaller_pyz!`. The console bootloader is
+unaffected, so a `console=True` build masks the problem entirely. Check before
+building:
+
 ```powershell
+.\.venv\Scripts\Activate.ps1
+python -c "import PyInstaller; print(PyInstaller.__version__)"   # expect 6.11.1
 pyinstaller build.spec
 ```
+
+If the venv predates a dependency being added, re-run
+`pip install -r requirements.txt` inside it — a venv missing `openpyxl` or
+`pillow` will fail the test suite before it ever reaches a build.
 
 Output: `dist\ReportDownloader.exe` (single file, bundles Chromium). The exe bundles:
 
@@ -52,8 +66,14 @@ Output: `dist\ReportDownloader.exe` (single file, bundles Chromium). The exe bun
 directories it needs from Playwright's own `browsers.json` and bundles only
 those — not the developer machine's entire `ms-playwright` folder, which can
 hold several Chromium builds plus Firefox, WebKit and ffmpeg left over from
-past `playwright install` runs. Measure the actual output size after a real
-build on your machine; don't assume a number here.
+past `playwright install` runs.
+
+Measured on 2026-09-11: **291 MB**, against 1.53 GB for the V2.1 build that
+bundled the whole `ms-playwright` folder. Expect roughly this, but measure
+rather than assume — the figure moves with whatever Chromium revision the
+pinned Playwright resolves to. The startup pause before the splash appears
+(~14 s here) is PyInstaller onefile extracting that archive on every launch,
+and it scales with the bundle size.
 
 ## Verify the build
 
@@ -79,6 +99,7 @@ The client roster (which clients appear in the checklist, and which are ticked) 
 |---|---|
 | Build fails with `ModuleNotFoundError: babel.numbers` | `pip install babel`, rebuild |
 | `ModuleNotFoundError: openpyxl` | `pip install openpyxl`, rebuild |
+| Built exe dies instantly with `Bootloader did not set sys._pyinstaller_pyz!` | PyInstaller version mismatch — you built with a Python whose PyInstaller isn't the pinned 6.11.1. Activate `.venv`, confirm the version, rebuild. A `console=True` build will *not* reproduce this. |
 | Built exe crashes on Chromium launch | Re-run `python -m playwright install chromium`, rebuild |
 | Built exe shows blank window on Windows N edition | Install the Media Feature Pack from Microsoft |
 | Antivirus quarantines the exe | False positive on PyInstaller bundles; allowlist the exe or sign it |
