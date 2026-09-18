@@ -23,6 +23,28 @@ class BillingRow:
     failure_reason: str = ""
 
 
+# A Total Effort export for a client with no hours in the period has no
+# Offshore/Onshore header row at all — there is nothing to put one above.
+# That is a fact about the month, not a fault: ten of thirty-one clients hit
+# it in a single August run. Reporting it as an extraction FAILURE buried the
+# one row that genuinely needed looking at.
+_NO_DATA_MARKER = "Could not find 'Offshore'/'Onshore' header row"
+
+
+def classify_extraction(row: "BillingRow") -> str:
+    """'ok', 'no_billable_data', or 'failed'.
+
+    Lets the caller separate "this client billed nothing" from "this file did
+    not parse", which look identical in BillingRow but mean very different
+    things to whoever reads the summary.
+    """
+    if not row.extraction_failed:
+        return "ok"
+    if _NO_DATA_MARKER in row.failure_reason:
+        return "no_billable_data"
+    return "failed"
+
+
 def _to_decimal(value) -> Decimal:
     """Convert a cell value to Decimal via str() to avoid float imprecision."""
     if value is None:

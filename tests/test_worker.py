@@ -21,6 +21,8 @@ class FakeAutomation:
     excel_failures: List[str] = field(default_factory=list)
     open_report_failures: List[str] = field(default_factory=list)
     calls: List[str] = field(default_factory=list)
+    fail_download_times: int = 0
+    _download_attempts: dict = field(default_factory=dict)
 
     def launch(self, *, headless: bool, downloads_dir: Path):
         self.calls.append("launch")
@@ -62,6 +64,15 @@ class FakeAutomation:
 
     def run_and_download(self, page, *, client, start_date, output_dir, filename_suffix):
         if client in self.download_failures:
+            # fail_download_times lets a test model a TRANSIENT failure — the
+            # shape of the real Nod Publishers incident, where one PDF timed out
+            # and everything else about that client worked. Left at 0, the
+            # client fails every attempt, as before.
+            if self.fail_download_times:
+                self._download_attempts[client] = self._download_attempts.get(client, 0) + 1
+                if self._download_attempts[client] > self.fail_download_times:
+                    self.calls.append(f"download:{client}:{filename_suffix}@{page}")
+                    return output_dir / f"{client} {filename_suffix}.pdf"
             raise RuntimeError(f"download failed: {client}")
         self.calls.append(f"download:{client}:{filename_suffix}@{page}")
         return output_dir / f"{client} {filename_suffix}.pdf"
@@ -397,12 +408,35 @@ def test_billing_not_generated_when_total_effort_not_in_reports(tmp_path):
     assert len(billing_files) == 0
 
 
-def test_pdf_failed_client_gets_blank_billing_row(tmp_path):
+def test_a_failed_pdf_no_longer_costs_the_client_its_billing_row(tmp_path):
+    """This asserted the opposite until v2.4.
+
+    The Excel download used to sit inside the PDF's success path, so one
+    transient PDF timeout cost a client its Excel AND its billing figures.
+    That happened for real: Nod Publishers' Total Effort PDF timed out once in a
+    31-client run and its billing row came out blank, even though its Excel
+    would have downloaded perfectly well. The two are independent artifacts
+    and are now fetched independently.
+    """
     auto = FakeAutomation(is_login_screen=False, download_failures=["Beta"])
     q: queue.Queue = queue.Queue()
     run_job(_spec(["Acme", "Beta"], tmp_path), auto, q, threading.Event())
-    billing_files = list(tmp_path.glob("Litware Billing *.csv"))
-    assert len(billing_files) == 1
-    records = list(csv.DictReader(billing_files[0].open(encoding="utf-8")))
-    beta_record = next(r for r in records if r["INSTITUTE NAME"] == "Beta")
-    assert beta_record["Item A"] == ""
+    records = list(csv.DictReader(
+        next(iter(tmp_path.glob("Litware Billing *.csv"))).open(encoding="utf-8")))
+    beta = next(r for r in records if r["INSTITUTE NAME"] == "Beta")
+
+    assert beta["Item A"] != "", "the billing row was lost to a PDF failure again"
+
+
+def test_a_client_whose_excel_failed_still_gets_a_blank_row(tmp_path):
+    """The recovery above must not paper over a genuinely missing Excel —
+    without the file there is nothing to bill from, and a blank row is the
+    honest answer."""
+    auto = FakeAutomation(is_login_screen=False, excel_failures=["Beta"])
+    q: queue.Queue = queue.Queue()
+    run_job(_spec(["Acme", "Beta"], tmp_path), auto, q, threading.Event())
+    records = list(csv.DictReader(
+        next(iter(tmp_path.glob("Litware Billing *.csv"))).open(encoding="utf-8")))
+    beta = next(r for r in records if r["INSTITUTE NAME"] == "Beta")
+
+    assert beta["Item A"] == ""

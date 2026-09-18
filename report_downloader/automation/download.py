@@ -285,7 +285,7 @@ def run_report_and_download(
     output_dir: Path,
     filename_suffix: str,
     execute_timeout_ms: int = 300_000,
-    download_timeout_ms: int = 180_000,
+    download_timeout_ms: int = 300_000,
     extra_settle_ms: int = 2_000,
 ) -> Path:
     """Click Execute, wait for completion, export PDF, save under output_dir. Return saved path.
@@ -463,7 +463,7 @@ def download_excel_result(
     start_date: date,
     output_dir: Path,
     filename_suffix: str,
-    download_timeout_ms: int = 180_000,
+    download_timeout_ms: int = 300_000,
     extra_settle_ms: int = 2_000,
 ) -> Path:
     """Open the Results dropdown on an already-executed report and download the Excel export.
