@@ -14,6 +14,43 @@ class ReportNotFound(Exception):
     pass
 
 
+class WrongReportPage(Exception):
+    """The tab that opened is not a report parameters page."""
+
+
+def close_stray_pages(context: BrowserContext, *, keep: Page) -> int:
+    """Close every tab in the context except `keep`. Returns how many closed.
+
+    This exists because of a real failure. On a slow day the first report's
+    30s wait for its tab expired, the worker logged the failure and moved to
+    the next report — and the first tab then opened late. The next report's
+    `context.expect_page()` returns the next page to open *anywhere in the
+    context*, so it swallowed that orphan. Every downstream check passed,
+    because every report parameters page has an `#execute_button`, and the
+    second report proceeded to drive the first report's page. Its date
+    filters sit at different indices, so all 31 clients failed on a missing
+    selector in under a second.
+
+    Clearing strays before the click means `expect_page` can only return the
+    tab that click produced. It is a cheaper and far more robust guarantee
+    than trying to fingerprint a page after the fact.
+    """
+    closed = 0
+    for page in list(getattr(context, "pages", [])):
+        if page is keep:
+            continue
+        try:
+            if page.is_closed():
+                continue
+            page.close()
+            closed += 1
+        except Exception:
+            # A tab that refuses to close is not worth failing the run over;
+            # the identity check below is the second line of defence.
+            continue
+    return closed
+
+
 _REPORTS_NAV_SELECTORS = (
     'a:text-is("Reports")',
     'a:has-text("Reports"):not(:has-text("Common")):not(:has-text("My"))',
@@ -65,9 +102,15 @@ def open_report(
     page: Page,
     link_text: str,
     *,
-    timeout_ms: int = 30_000,
+    timeout_ms: int = 90_000,
 ) -> Page:
-    """Click the named report link; return the new tab's Page once #execute_button is visible."""
+    """Click the named report link; return the new tab's Page once #execute_button is visible.
+
+    The default timeout is 90s rather than 30s: on the run this was reported
+    from, logging in alone took 29 seconds, and the first report's 30s wait
+    expired while the site was still working. A wait that expires while the
+    server is merely slow turns a slow run into a failed one.
+    """
     if not _wait_for_report_link_visible(page, link_text, timeout_ms=3_000):
         clicked = _try_open_reports_panel(page)
         if not clicked:
@@ -82,10 +125,33 @@ def open_report(
                 f"have failed to load — check the open browser."
             )
 
+    # Before clicking, not after: a tab left over from a previous report's
+    # expired wait is exactly what expect_page() would otherwise return.
+    close_stray_pages(context, keep=page)
+
     link = page.locator(f"a:has-text('{link_text}')").first
-    with context.expect_page(timeout=timeout_ms) as popup_info:
-        link.click()
-    new_page = popup_info.value
-    new_page.wait_for_load_state("load", timeout=timeout_ms)
-    new_page.wait_for_selector("#execute_button", timeout=timeout_ms)
+    try:
+        with context.expect_page(timeout=timeout_ms) as popup_info:
+            link.click()
+        new_page = popup_info.value
+    except Exception as exc:
+        raise ReportNotFound(
+            f"Report {link_text!r} did not open a tab within "
+            f"{timeout_ms // 1000}s: {exc}"
+        ) from exc
+
+    try:
+        new_page.wait_for_load_state("load", timeout=timeout_ms)
+        new_page.wait_for_selector("#execute_button", timeout=timeout_ms)
+    except Exception as exc:
+        # Leaving a rejected tab open makes it the next report's orphan —
+        # the precise bug this function was fixed for.
+        try:
+            new_page.close()
+        except Exception:
+            pass
+        raise WrongReportPage(
+            f"The tab opened for {link_text!r} is not a report parameters page "
+            f"(no #execute_button within {timeout_ms // 1000}s): {exc}"
+        ) from exc
     return new_page

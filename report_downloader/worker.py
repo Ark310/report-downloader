@@ -117,6 +117,15 @@ def run_job(spec: JobSpec, auto: Automation, events, stop_flag: threading.Event)
                                 failures.append((report.filename_suffix, client, f"report not opened: {e}"))
                             continue
 
+                        # Log which tab we actually got. When this went wrong
+                        # in the field the app silently drove the *previous*
+                        # report's page, and the only symptom was a missing
+                        # date-filter id 31 times over. The URL makes that
+                        # visible in the log instead of leaving it to be
+                        # deduced.
+                        opened_url = getattr(report_page, "url", "") or "(unknown)"
+                        log(f"Opened {report.link_text!r} at {opened_url}")
+
                         log(f"Waiting for the initial auto-execution of {report.link_text!r} to finish...")
                         auto.wait_for_ready(report_page)
                         log("Report is ready.")

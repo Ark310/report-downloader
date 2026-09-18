@@ -154,7 +154,7 @@ def test_apply_theme_selects_clam_and_defines_named_label_styles(root):
 
 def test_the_version_is_defined_once_in_the_package():
     from report_downloader import __version__
-    assert __version__ == "2.3.0"
+    assert __version__ == "2.3.1"
 
 
 def _patch_user_state(monkeypatch, tmp_path):
