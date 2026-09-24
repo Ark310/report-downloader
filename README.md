@@ -1,12 +1,85 @@
 # Report Downloader
 
-Automates the monthly *Client Time Dashboard V5* ("Total Effort") and *Client Momentum Dashboard V4* ("Momentum") exports from `reports.contoso.example` for one or many client organizations, with a checkbox to pick either or both. Total Effort downloads both a PDF and an Excel file per client; Momentum downloads a PDF only. After the client loop, a Litware billing CSV is generated from the Total Effort Excel files.
+> Month-end reporting on autopilot: one click pulls every client's PDF and Excel dashboards out of a web reporting portal, files them, and builds the billing CSV from the downloads.
 
-Windows desktop app. Single-window GUI, browser automation in a background thread, downloads land in the save locations you pick.
+![Python](https://img.shields.io/badge/Python-3.10+-blue?logo=python&logoColor=white)
+![Playwright](https://img.shields.io/badge/Playwright-Chromium-45ba4b?logo=playwright)
+![Tkinter](https://img.shields.io/badge/GUI-Tkinter-3776ab)
+![openpyxl](https://img.shields.io/badge/openpyxl-Excel%20parsing-217346)
+![PyInstaller](https://img.shields.io/badge/PyInstaller-single%20exe-8a2be2)
+![Tests](https://img.shields.io/badge/tests-266%20passing-0a9edc)
+![License](https://img.shields.io/badge/license-MIT-green)
+![Built with Claude Code](https://img.shields.io/badge/Built%20with-Claude%20Code-d97757?logo=anthropic)
 
-## Running from source
+## Overview
+
+Every month, someone on the team had to log in to a web **reporting portal** (a Seal Report
+server), open two dashboards, and for each of ~30 client organizations: pick the client,
+set the date filters, execute, wait, export to PDF (and Excel), rename the file, and save it
+to the right folder. Then they had to open every Excel export, copy the billable totals out of
+a pivot tab, and type them into a billing sheet. That came to hours of clicking, with plenty of room for a wrong
+filter or a misnamed file.
+
+Report Downloader does the whole run unattended. Pick the clients, the reports and the month,
+press **Start**, and it logs in once, walks every client through every selected report in a
+real browser, saves each file under a predictable name, and writes the billing CSV at the
+end. One client failing never stops the others, and the run ends with a single summary of
+anything that needs a human.
+
+## Features
+
+- **Two dashboards per run**: *Total Effort* (PDF + Excel) and *Momentum* (PDF), each with its own date-filter layout, driven from one `ReportDefinition` table.
+- **Billing CSV from the downloads**: reads each client's Total Effort workbook ("Billable Distribution" tab), extracts the Offshore / Onshore / Premier Services totals and writes `<Billing client> Billing <Month> <Year>.csv`.
+- **Client roster**: a scrollable checklist backed by `clients.json`. Every tick saves atomically, and a **Manage clients…** dialog handles add, rename and remove with confirmations. A corrupt roster file is *refused*, never silently reseeded over.
+- **Resilient automation**: redirect-safe login detection, stray-tab cleanup so one report can't drive another's page, a retry for a failed PDF that no longer costs the client its Excel and billing row, and always-disconnect-on-exit.
+- **Four save locations**, created in one click inside a single parent folder you pick (or chosen individually), validated only for the reports you tick.
+- **Safe credentials**: optional "remember me" encrypted with Windows DPAPI (bound to your Windows account). The password is redacted from every log line and failure record.
+- **Responsive GUI**: background worker thread, queue-drained progress events, two-line progress (report *and* client), copy/save log, and a branded splash and masthead.
+- **Fast single-file exe**: PyInstaller build that bundles only the Chromium revision Playwright needs (291 MB, down from 1.53 GB) and defers heavy imports until **Start**.
+
+## Tech Stack
+
+| Area | Choice |
+|------|--------|
+| GUI | Tkinter / ttk + tkcalendar, a single `palette.py` theme |
+| Browser automation | Playwright (sync API, Chromium, incognito context) |
+| Excel parsing | openpyxl |
+| Credentials | Windows DPAPI via `pywin32` (`win32crypt`) |
+| Icon generation | Pillow (`scripts/make_downloader_icon.py`) |
+| Packaging | PyInstaller 6.11.1 (pinned; see `BUILD.md`) |
+| Tests | pytest + pytest-mock (266 tests; GUI tests use a real Tk root) |
+
+## Architecture
+
+```mermaid
+flowchart LR
+    GUI["gui.py<br/>Tkinter window<br/>(client checklist, reports, dates, folders)"]
+    Q[("queue<br/>LogEvent / ProgressEvent / SummaryEvent")]
+    W["worker.py<br/>background thread<br/>report loop → client loop"]
+    A["automation/<br/>browser · report · filters · download<br/>(Playwright)"]
+    P["Reporting portal"]
+    B["billing.py<br/>openpyxl → CSV"]
+    R["roster.py<br/>clients.json"]
+    C["config.py<br/>config.json (DPAPI)"]
+
+    GUI -- JobSpec --> W
+    W -- events --> Q --> GUI
+    W --> A --> P
+    A -- PDF / XLSX --> FS[("save folders")]
+    W --> B --> FS
+    GUI <--> R
+    GUI <--> C
+```
+
+The worker only talks to automation through a small `Protocol`, so the whole job
+orchestration (stop handling, per-client recovery, the end-of-run summary) is unit-tested
+against a fake automation with no browser at all.
+
+## Getting Started
 
 ```powershell
+git clone https://github.com/Ark310/report-downloader.git
+cd report-downloader
 python -m venv .venv
 .\.venv\Scripts\Activate.ps1
 pip install -r requirements.txt
@@ -14,150 +87,94 @@ python -m playwright install chromium
 python -m report_downloader.main
 ```
 
-## Using the app
+**Run the tests**
 
-1. **Site URL** — pre-filled with `http://reports.contoso.example/`
-2. **Username / Password** — your credentials. Tick *Remember credentials* to save them DPAPI-encrypted for next time.
-3. **Clients** — a scrollable checklist of your client roster. Tick the clients to run this time; **Select all** / **Select none** toggle every row at once, and a live "N of M selected" count sits to the right. **Manage clients…** opens a dialog to add, rename or remove clients — see [Client roster](#client-roster) below. One PDF is produced per client **per selected report**.
-4. **Reports** — tick which reports to run:
-   - **Total Effort** (Client Time Dashboard V5) — the V1 report
-   - **Momentum** (Client Momentum Dashboard V4) — the V2 addition
+```powershell
+python -m pytest -q
+```
 
-   Both are ticked by default. When both are ticked, the script runs the Total Effort report for every client first, then the Momentum report for every client.
-5. **Start date / End date** — calendar pickers. Default is the first/last day of the previous month.
-6. **Save locations** — four labelled folder pickers:
-   - **Total Effort PDF** — where Total Effort PDFs land
-   - **Total Effort Excel** — where Total Effort Excel files land
-   - **Momentum** — where Momentum PDFs land
-   - **Billing output** — where the monthly `Litware Billing {Month} {Year}.csv` lands
+**Build the standalone exe**: see [`BUILD.md`](BUILD.md). In short:
+`python scripts/make_downloader_icon.py` then `pyinstaller build.spec` produces
+`dist/ReportDownloader.exe` with Python and Chromium bundled.
 
-   Only the locations needed by your ticked reports are validated: ticking **Total Effort** requires the PDF, Excel and Billing folders; ticking **Momentum** requires only the Momentum folder.
-7. **Show browser window** — leave checked the first few runs to watch what's happening; uncheck once you trust it.
-8. Click **Start**.
+## Configuration
 
-The progress log shows each step. **Copy log** copies the whole log to clipboard; **Save log…** writes it to a file. Both are useful for support.
+Everything is entered in the window. Nothing is configured in source.
 
-## Client roster
+| Setting | Where it lives |
+|---------|----------------|
+| Site URL | GUI field, pre-filled with `http://reports.contoso.example/`; point it at your own portal |
+| Username / password | GUI fields; *Remember credentials* stores them in `%LOCALAPPDATA%\ReportDownloader\config.json`, DPAPI-encrypted |
+| Client roster | `%LOCALAPPDATA%\ReportDownloader\clients.json` (seeded with 32 fictional sample clients on first run) |
+| Report names / filters | `report_downloader/reports.py` (`link_text`, `filename_suffix`, `date_filter_indices`) |
+| Logo | `assets/Contoso-logo.png` is a placeholder wordmark; drop your own logo in `assets/` (see `branding/assets.py`) |
 
-The Clients checklist is backed by a roster file at
-`%LOCALAPPDATA%\ReportDownloader\clients.json`, next to `config.json`. On
-first run it seeds itself with 32 known clients; every tick and untick in
-the main checklist saves immediately — there's no separate "last selection"
-to lose track of, so whatever is ticked when you close the app is what's
-ticked when you reopen it.
+Output file names follow `<Client> <Month> <Year> <Suffix>.pdf|.xlsx`, e.g.
+`Fabrikam April 2026 Total Effort.pdf`, with illegal characters replaced and ` (2)`-style
+suffixes on collisions.
 
-**Manage clients…** opens a dialog to add, rename or remove clients. Add
-and rename confirm inline in the dialog; **Remove** asks in a popup first,
-since it destroys a name that exists nowhere else. Edits there are staged
-until you click the dialog's own **Save**.
-
-If `clients.json` exists but can't be parsed (for example, it was hand-edited
-into invalid JSON), the app does not silently reseed or discard it: the
-checklist shows the problem and the file's path inline, and **Select all**
-and **Select none** are disabled. The Manage dialog still opens, but its
-**Save** stays enabled and refuses when clicked, showing "Save refused —
-…" with the same reason in the dialog's own status line. Either way, you
-have to fix or move the file yourself and reopen the app before edits can be
-saved again. That refusal is deliberate — the alternative is a single stray
-comma silently wiping out every client you've added or unticked since the
-roster's first run.
-
-## Filename format
-
-Each PDF is saved as `<Client> <Month> <Year> <Suffix>.pdf`. The suffix depends on which report produced it:
-- Total Effort: `<Client> <Month> <Year> Total Effort.pdf`
-- Momentum: `<Client> <Month> <Year> Momentum.pdf`
-
-Total Effort also saves an Excel file per client, using the same naming scheme with an `.xlsx` extension: `<Client> <Month> <Year> Total Effort.xlsx`.
-
-Example for April 2026 / client "Fabrikam" with both reports selected:
-- `Fabrikam April 2026 Total Effort.pdf`
-- `Fabrikam April 2026 Total Effort.xlsx`
-- `Fabrikam April 2026 Momentum.pdf`
-
-Illegal Windows filename characters in the client name are replaced with `-`. If a file with the same name already exists, a numeric suffix is added (e.g. ` (2)`, ` (3)`).
-
-The billing CSV is saved as `Litware Billing {Month} {Year}.csv` (e.g. `Litware Billing April 2026.csv`), one row per client, with the same numeric-suffix collision handling.
-
-## What the script does behind the scenes
-
-For each run:
-
-1. Launches Chromium in incognito mode
-2. Navigates to the site → detects login modal → submits your credentials (once for the whole run)
-3. For each report you ticked:
-   1. Clicks the "Reports" left-nav item to reveal the report list
-   2. Clicks the report's link — opens in a new tab
-   3. Waits for the initial auto-execution to finish (the site auto-runs the report on landing)
-   4. For each client in your list:
-      - Sets the Client filter (skipped if already correct)
-      - Sets the report's date filter(s) to your range
-      - Clicks Execute → waits for the report to actually start, then to finish
-      - Opens the Results dropdown → clicks "View PDF Result" → captures the download
-      - Saves the PDF with the proper filename; verifies the file is non-empty
-      - For Total Effort only: re-opens the Results dropdown → clicks "View Excel Result" → saves the Excel file alongside the PDF
-      - Per-client failures don't stop subsequent clients
-   5. For Total Effort only, after every client has run: reads each client's Excel file's "Billable Distribution" tab, extracts the Offshore / Onshore / Premier Services totals from the "Total" row, and writes them to `Litware Billing {Month} {Year}.csv` in the Billing output folder. Clients whose PDF or Excel download failed get a blank row instead of stopping the CSV write.
-   6. Closes the report tab and goes back to the main page
-4. Clicks **Disconnect** to cleanly end the server-side session
-5. Closes the browser
-
-## Building a standalone .exe
-
-See `BUILD.md` for the PyInstaller workflow. The resulting `ReportDownloader.exe` bundles Python + Chromium and runs on any Windows 10/11 box without preinstalling anything.
-
-## Diagnostics
-
-If something goes wrong:
-
-- The **Save log** button writes the full run log to disk — attach that to any support request
-- `scripts\qa_full_flow.py` is an interactive end-to-end probe that exercises every step against the live site with manual login. Run it with:
-  ```powershell
-  $env:PYTHONPATH = "."
-  .\.venv\Scripts\python.exe scripts\qa_full_flow.py
-  ```
-  It dumps DOM snapshots and screenshots into `scripts\probe_output\` so selector regressions can be diagnosed without a debug session.
-
-## Security
-
-- Passwords are never written to the log — the worker thread sanitizes any error message containing the password before emitting it
-- Credentials, when remembered, are encrypted with Windows DPAPI bound to your Windows user account. Another user on the same machine cannot decrypt them.
-- Each run uses a fresh incognito browser context — no shared cookies with your real browser
-- The session is always ended via the **Disconnect** button before the browser closes, including on errors or Stop
-
-## Layout
+## Project Structure
 
 ```
 report_downloader/
-├── main.py                 # entry point — launches the GUI
-├── gui.py                  # Tkinter window, validation, log pane, progress bar
-├── splash.py               # branded startup splash, shown while the window is built
-├── worker.py               # background thread; per-client loop; disconnect-on-finally
-├── automation/
-│   ├── __init__.py         # PlaywrightAutomation — the Protocol that worker drives
-│   ├── browser.py          # launch, login detection, login, disconnect
-│   ├── report.py           # navigate to the report list, open Client Time Dashboard V5
-│   ├── filters.py          # client filter (bootstrap-select), date pickers
-│   └── download.py         # Execute + wait + Results dropdown + PDF/Excel capture
-├── branding/
-│   ├── palette.py          # the one definition of every colour, spacing unit and font
-│   └── assets.py           # logo/icon resolution — works from source and from a bundle
-├── billing.py              # Excel "Billable Distribution" extraction + Litware billing CSV writer
-├── config.py               # DPAPI-encrypted credential persistence
-├── roster.py               # client roster: seed, load, save, add/rename/remove
-├── client_list.py          # the main window's client checklist, backed by roster.py
-├── roster_dialog.py        # the "Manage clients…" add/rename/remove dialog
-├── naming.py               # filename builder with collision suffixing
-├── events.py               # LogEvent / ProgressEvent / SummaryEvent + StopRequested
-└── validators.py           # GUI input validation (pure functions)
-
-tests/                      # 225 unit tests
-scripts/                    # diagnostic probes against the live site, and the icon generator
-docs/superpowers/           # original design spec + implementation plan
+├── main.py / gui.py / splash.py     # entry point, main window, startup splash
+├── worker.py                        # background job: report loop → client loop, recovery, summary
+├── automation/                      # Playwright: browser/login, report tab, filters, download
+├── billing.py                       # Excel "Billable Distribution" extraction → billing CSV
+├── roster.py / client_list.py / roster_dialog.py   # client roster store, checklist, manage dialog
+├── folders.py                       # one-click creation of the four save folders
+├── config.py                        # DPAPI-encrypted settings
+├── naming.py / validators.py / events.py / reports.py
+└── branding/                        # palette (single source of colour/spacing/type), asset lookup
+scripts/                             # live-site diagnostic probes + icon generator
+tests/                               # 266 pytest tests
+docs/superpowers/                    # design specs + implementation plans for V2, V2.1, V2.2
+old/retired versions/                # V1 and V2 kept for reference when V2/V2.1 were promoted
 ```
 
-## Tests
+## Project Journey
 
-```powershell
-.\.venv\Scripts\python.exe -m pytest -q
-```
+103 commits between **21 May 2026** and **18 Sep 2026**, in five releases.
+
+| Version | When | What changed |
+|---------|------|--------------|
+| **V1** | 21–22 May | One dashboard (*Total Effort*) → one PDF per client. Tkinter window, DPAPI credentials, background worker with per-client recovery, PyInstaller exe. |
+| **V2** | 25 May | Added the *Momentum* dashboard. Built side-by-side in `beta/` from a 15-task TDD plan, shipped as `ReportDownloaderBeta.exe` for a parallel trial, then promoted to root with V1 archived. |
+| **V2.1** | 27 May | Excel export for Total Effort, four per-report save locations, and the billing CSV generated from the Excel files. |
+| **V2.2** | 9–11 Sep | Branding (palette, generated icon, masthead, splash), the client roster and checklist that replaced a comma-separated text box, and startup performance. |
+| **V2.3 / 2.4** | 11–18 Sep | Scrollable form sized to the screen, one-click save locations, a fix for cross-tab confusion, PDF retry, and one end-of-run summary. |
+
+**What didn't work at first (and the fixes are in the history):**
+
+- **Login detection against the real DOM.** The first build assumed the login form disappears after login. It doesn't; it is hidden. About a dozen `fix(automation)` commits on 22 May moved to "no *visible* password input", redirect-safe polling, forced incognito, `[id=...]` selectors for digit-prefixed element IDs, and capturing downloads at the *context* rather than page level.
+- **"Execute finished" was a race.** Polling started before the report went busy, so it sometimes saw the previous result as done. It now waits for the busy state first.
+- **A slow morning failed 62 of 62 downloads.** Total Effort's tab opened after its 30 s timeout, and Momentum's `expect_page()` grabbed it and drove the wrong report, so the same selector was missing 31 times in one second. The fix closes stray tabs *before* clicking, raises `WrongReportPage`, and raises the timeout to 90 s.
+- **One PDF timeout cost a client its Excel and billing row.** The worker now retries the PDF and still collects the Excel, and the run reports once at the end instead of burying failures mid-log.
+- **Startup took too long.** Deferring `playwright` / `openpyxl` imports to **Start**, and bundling only the Chromium revisions Playwright resolves to, cut the exe from 1.53 GB to 291 MB. A pinned-PyInstaller mismatch (`Bootloader did not set sys._pyinstaller_pyz!`) is documented in `BUILD.md` because it only reproduces in windowed builds.
+
+## 🤖 Built with AI
+
+Built with [Claude Code](https://claude.com/claude-code) as pair programmer, using a
+spec → plan → test-driven, task-by-task workflow. Every major version has a design spec and an
+implementation plan in [`docs/superpowers/`](docs/superpowers/).
+
+- **35** Claude Code sessions (4 in the main folder, 31 in the V2.2 worktree used for subagent-driven development)
+- **103** commits, all co-authored with Claude; **58** already carried a Claude co-author trailer in the original history (37 Claude Opus, 21 Claude Sonnet), and **17** were made from Claude Code on the web
+- **266** tests passing (up from 52 in the June portfolio snapshot)
+- About **3,800** lines of application Python and **3,200** lines of tests
+
+Claude wrote the specs and plans, implemented each task behind tests, and ran the reviews
+that produced most of the `fix:` commits. The human side supplied the real-world failures:
+live run logs pasted into sessions (the 62-of-62 failure, the lost billing row), plus the rules
+the app must never break. It must never overwrite a roster it can't read, never log a password,
+and always disconnect the portal session.
+
+## License
+
+MIT. See [LICENSE](LICENSE).
+
+## Author
+
+**Abdul Raqeeb Khatri** · [GitHub @Ark310](https://github.com/Ark310)
+
+<sub>Client names, the portal host and the logo in this repository are fictional placeholders; no real client data ships in any commit.</sub>

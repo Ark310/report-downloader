@@ -1,18 +1,40 @@
+# Python
 __pycache__/
 *.py[cod]
 *.egg-info/
 .venv/
 venv/
+env/
 .pytest_cache/
+
+# Build output (reproducible from source via BUILD.md)
 build/
 dist/
 *.spec.bak
+*.exe
+
+# Local config, credentials and roster (created per user under %LOCALAPPDATA%)
 %LOCALAPPDATA%/
 config.json
+clients.json
+.env
+.env.*
+
+# Report output and logs: real client data never belongs in the repo
+*.pdf
+*.xlsx
+*.csv
+*.log
 run_*.log
 scripts/probe_output/
-.superpowers/
-.claude/worktrees/
+output/
 
-# Built executables — huge, and reproducible from source via BUILD.md
-*.exe
+# Tooling scratch
+.superpowers/
+.claude/
+.wolf/
+.idea/
+.vscode/
+Thumbs.db
+desktop.ini
+.DS_Store
