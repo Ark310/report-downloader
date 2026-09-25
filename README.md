@@ -11,6 +11,10 @@
 ![License](https://img.shields.io/badge/license-MIT-green)
 ![Built with Claude Code](https://img.shields.io/badge/Built%20with-Claude%20Code-d97757?logo=anthropic)
 
+<!-- showcase:banner:start -->
+> 🧭 Part of **Abdul Raqeeb Khatri's portfolio**: [📂 Hub](https://github.com/Ark310/portfolio) · [🌐 Site](https://ark310.github.io) · [💼 Experience](https://github.com/Ark310/experience)
+<!-- showcase:banner:end -->
+
 ## Overview
 
 Every month, someone on the team had to log in to a web **reporting portal** (a Seal Report
@@ -25,6 +29,21 @@ press **Start**, and it logs in once, walks every client through every selected 
 real browser, saves each file under a predictable name, and writes the billing CSV at the
 end. One client failing never stops the others, and the run ends with a single summary of
 anything that needs a human.
+
+<!-- showcase:why-impact:start -->
+## 💡 Why I Built It
+
+Every month someone clicked through a reporting portal for about 30 clients: set filters, execute, export, rename and file each report, then copy billable totals into a billing sheet by hand. That meant hours of clicking with plenty of room for error.
+
+## 📈 Impact
+
+- The whole month-end run happens unattended: pick clients, reports and month, press Start.
+- The billing CSV is built straight from the Excel downloads, so no totals are retyped.
+- One failing client never stops the others, and a single end-of-run summary lists anything that needs a human.
+- Exe shrank from 1.53 GB to 291 MB through deferred imports and targeted browser bundling.
+
+`~30 clients per run` · `266 tests` · `1.53 GB → 291 MB exe`
+<!-- showcase:why-impact:end -->
 
 ## Features
 
@@ -172,6 +191,14 @@ and always disconnect the portal session.
 ## License
 
 MIT. See [LICENSE](LICENSE).
+
+<!-- showcase:footer:start -->
+---
+
+<p align="center"><a href="https://github.com/Ark310/portfolio">← Back to the portfolio hub</a> · <a href="https://ark310.github.io">Interactive site</a> · <a href="https://github.com/Ark310/experience">Experience</a></p>
+
+**Related projects:** [Incident Report Scraper](https://github.com/Ark310/incident-report-scraper) · [Portal Account De-Activator](https://github.com/Ark310/portal-account-deactivator) · [Mailing List Builder](https://github.com/Ark310/mailing-list-builder)
+<!-- showcase:footer:end -->
 
 ## Author
 
