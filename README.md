@@ -15,6 +15,8 @@
 > 🧭 Part of **Abdul Raqeeb Khatri's portfolio**: [📂 Hub](https://github.com/Ark310/portfolio) · [🌐 Site](https://ark310.github.io) · [💼 Experience](https://github.com/Ark310/experience)
 <!-- showcase:banner:end -->
 
+> 🧩 Now also part of [reporting-tools-suite](https://github.com/Ark310/reporting-tools-suite), the unified desktop app.
+
 ## Overview
 
 Every month, someone on the team had to log in to a web **reporting portal** (a Seal Report
@@ -153,7 +155,7 @@ old/retired versions/                # V1 and V2 kept for reference when V2/V2.1
 
 ## Project Journey
 
-103 commits between **21 May 2026** and **18 Sep 2026**, in five releases.
+103 commits between **21 May 2026** and **18 Sep 2026**, in five releases. The original v1 design spec and plan (21 May) were never committed in the source repo and were added later from the working tree.
 
 | Version | When | What changed |
 |---------|------|--------------|
